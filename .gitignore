@@ -50,3 +50,12 @@ Thumbs.db
 
 # go-winres output, rebuilt by pack.ps1
 rsrc_windows_amd64.syso
+
+# Android build output and machine-specific SDK path
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/.idea/
+*.apk
+*.aab
