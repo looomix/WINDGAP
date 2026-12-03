@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive foreground: only the two wind strokes, on the pine background.
+     Kept inside the 66% safe zone so no launcher mask clips them. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M34,47 L74,47"
+        android:strokeColor="#FFFCF6"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M41,62 L77,62"
+        android:strokeColor="#FFFCF6"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round" />
+</vector>
