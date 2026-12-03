@@ -1,0 +1,207 @@
+package com.looomix.windgap.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.looomix.windgap.BuildConfig
+import com.looomix.windgap.Phase
+import com.looomix.windgap.ThemeMode
+import com.looomix.windgap.UiState
+import com.looomix.windgap.core.Endpoints
+
+@Composable
+fun SettingsScreen(
+    state: UiState,
+    onEndpoint: (String) -> Unit,
+    onTheme: (ThemeMode) -> Unit,
+    onReRegister: () -> Unit,
+    onClearLogs: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalPalette.current
+    val ctx = LocalContext.current
+    var confirmReset by remember { mutableStateOf(false) }
+
+    Column(
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        SectionCard("接入点") {
+            Endpoints.all.forEach { endpoint ->
+                val on = endpoint.host == state.endpointHost
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(3.dp))
+                        .clickable { onEndpoint(endpoint.host) }
+                        .background(if (on) p.accentSoft else Color.Transparent)
+                        .padding(vertical = 10.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(9.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(if (on) p.accent else Color.Transparent)
+                            .border(1.dp, if (on) p.accent else p.line, RoundedCornerShape(5.dp)),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        endpoint.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = p.ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(endpoint.host, style = MaterialTheme.typography.bodySmall, color = p.faint)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "换接入点会在下次连接时生效；已连接时先断开。",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.faint,
+            )
+        }
+
+        SectionCard("外观") {
+            Segmented(
+                options = listOf(
+                    ThemeMode.LIGHT.stored to "浅色",
+                    ThemeMode.DARK.stored to "深色",
+                    ThemeMode.SYSTEM.stored to "跟随系统",
+                ),
+                selected = state.theme.stored,
+                onSelect = { onTheme(ThemeMode.of(it)) },
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "浅色为「纸感」、深色为「玄武」，与桌面版同一套配色。",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.faint,
+            )
+        }
+
+        SectionCard("设备") {
+            KeyValue("账号", state.account?.accountId?.take(12)?.plus("…") ?: "尚未注册")
+            Spacer(Modifier.height(10.dp))
+            KeyValue("本机公钥", state.account?.publicKey?.take(16)?.plus("…") ?: "—")
+            Spacer(Modifier.height(10.dp))
+            KeyValue(
+                "状态",
+                when (state.phase) {
+                    Phase.UP -> "隧道已建立"
+                    Phase.CONNECTING -> "正在接入"
+                    Phase.ERROR -> "错误：${state.error ?: "未知"}"
+                    Phase.DOWN -> "空闲"
+                },
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlineButton("重新注册设备", warn = true) { confirmReset = true }
+                OutlineButton("复制诊断", warn = false) {
+                    val diag = buildString {
+                        appendLine("WINDGAP Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                        appendLine("phase=${state.phase} endpoint=${state.endpointHost}")
+                        appendLine("exit=${state.exitIp ?: "-"} loc=${state.exitCountry ?: "-"}")
+                        appendLine("rx=${state.rxBytes} tx=${state.txBytes}")
+                        appendLine("account=${state.account?.accountId ?: "-"}")
+                        appendLine("--- log ---")
+                        state.logs.forEach { appendLine("${it.at} ${it.text}") }
+                    }
+                    val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clip.setPrimaryClip(ClipData.newPlainText("WINDGAP diag", diag))
+                }
+            }
+        }
+
+        SectionCard("关于") {
+            KeyValue("版本", BuildConfig.VERSION_NAME)
+            Spacer(Modifier.height(10.dp))
+            KeyValue("隧道后端", "wireguard-android GoBackend（用户态）")
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "WINDGAP 风隙 · GPL-3.0。界面与桌面版共用一套设计语言；" +
+                    "WARP 设备由 Cloudflare 注册接口签发，不经过任何第三方服务器。",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.dim,
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlineButton("清空日志", warn = false, onClick = onClearLogs)
+        }
+
+        Spacer(Modifier.height(8.dp))
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("重新注册设备？") },
+            text = {
+                Text("本机的 WARP 身份会被丢弃，下次连接时向 Cloudflare 申请一个新设备。已建立的隧道会断开。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    onReRegister()
+                }) { Text("重新注册") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun OutlineButton(label: String, warn: Boolean, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(3.dp))
+            .border(1.dp, if (warn) p.warn else p.line, RoundedCornerShape(3.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (warn) p.warn else p.chipText,
+        )
+    }
+}
