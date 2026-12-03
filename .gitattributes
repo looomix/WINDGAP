@@ -1,0 +1,10 @@
+# Normalise line endings in the repository; the working tree may be CRLF on
+# Windows, but what lands on GitHub stays LF so diffs are readable.
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.ttf binary
+*.zip binary
+*.exe binary
+*.syso binary
