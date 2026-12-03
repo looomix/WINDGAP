@@ -291,7 +291,7 @@ func (u *natUI) pageSubtitle() string {
 	case pageNodes:
 		return "切换连接模式 · 管理节点与分组"
 	case pageSettings:
-		return "连接与接管 · 分流规则 · 出口与启动"
+		return "连接与接管 · 分流规则 · 出口与启动 · 外观"
 	case pageAbout:
 		return "本程序 · 开源许可 · 客户端更新 · 内核"
 	case pageLogs:

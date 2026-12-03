@@ -10,18 +10,56 @@ import (
 	"github.com/looomix/windgap/internal/core"
 )
 
-// Settings is one vertical column of three cards: connection/capture, routing,
-// and exit/startup. The knobs that used to fill a fourth "behaviour" card are
-// internalized (forced defaults in normalize), so the page stays short enough
-// to read at a glance. The column still scrolls on a short window; the header
-// stays put and the content is clipped to the body rectangle.
+// Settings is a two-column grid: connection/capture and routing on the left,
+// exit/startup and appearance/diagnostics on the right. On a full-width window
+// it puts the whole page above the fold instead of in one long scroll; below
+// setColMinW the columns collapse back into a single stack, because a 380px
+// card cannot hold a label and a 228px control side by side.
+//
+// Each column stacks independently, so turning on LAN sharing — which adds two
+// credential rows to the connection card — pushes down only its own column
+// rather than tearing a hole in the other one.
 const (
-	setCardGap  = 14.0
-	setConnBase = 252.0 // LAN sharing off: no credential rows at all
-	setConnLan  = 376.0 // sharing on: + two credential rows and the hint line
-	setRoutingH = 300.0
-	setExitH    = 392.0
+	setCardGap   = 14.0
+	setColGap    = 16.0
+	setColMinW   = 980.0 // below this the grid becomes one column
+	setConnBase  = 252.0 // LAN sharing off: no credential rows at all
+	setConnLan   = 376.0 // sharing on: + two credential rows and the hint line
+	setRoutingH  = 300.0
+	setExitH     = 392.0
+	setLookH     = 184.0
+	setLookStep  = 44.0
+	setLookHeadY = 4.0
 )
+
+// setBox is one card's rectangle in design units, scroll already applied.
+type setBox struct {
+	x, y, w, h float64
+}
+
+// settingsGrid reports whether the page has room for two columns.
+func (u *natUI) settingsGrid() bool { return u.contentW() >= setColMinW }
+
+// settingsLayout places the four cards for the current scroll offset.
+func (u *natUI) settingsLayout() (conn, routing, exit, look setBox) {
+	x, w := u.contentX(), u.contentW()
+	top := shellBodyY - float64(u.m.setScroll)
+	if !u.settingsGrid() {
+		conn = setBox{x, top, w, u.setConnHeight()}
+		routing = setBox{x, conn.y + conn.h + setCardGap, w, setRoutingH}
+		exit = setBox{x, routing.y + routing.h + setCardGap, w, setExitH}
+		look = setBox{x, exit.y + exit.h + setCardGap, w, setLookH}
+		return
+	}
+	leftW := (w - setColGap) / 2
+	rightW := w - leftW - setColGap
+	leftX, rightX := x, x+leftW+setColGap
+	conn = setBox{leftX, top, leftW, u.setConnHeight()}
+	routing = setBox{leftX, conn.y + conn.h + setCardGap, leftW, setRoutingH}
+	exit = setBox{rightX, top, rightW, setExitH}
+	look = setBox{rightX, exit.y + exit.h + setCardGap, rightW, setLookH}
+	return
+}
 
 // setConnHeight follows the sharing switch. The credential rows do not exist
 // while sharing is off — a username/password field for a listener that is not
@@ -34,7 +72,16 @@ func (u *natUI) setConnHeight() float64 {
 }
 
 func (u *natUI) settingsContentH() float64 {
-	return u.setConnHeight() + setCardGap + setRoutingH + setCardGap + setExitH
+	if !u.settingsGrid() {
+		return u.setConnHeight() + setCardGap + setRoutingH + setCardGap +
+			setExitH + setCardGap + setLookH
+	}
+	left := u.setConnHeight() + setCardGap + setRoutingH
+	right := setExitH + setCardGap + setLookH
+	if right > left {
+		return right
+	}
+	return left
 }
 
 // settingsTops returns the top of each card in design coordinates for the
@@ -65,13 +112,14 @@ func (u *natUI) clampSetScroll() {
 func (u *natUI) paintSettings(c *walk.Canvas) {
 	u.clampSetScroll()
 	x, w := u.contentX(), u.contentW()
-	clip := u.r(u.contentX(), shellBodyY, u.contentW(), shellBodyH)
+	clip := u.r(x, shellBodyY, w, shellBodyH)
 	start := len(u.sp)
 	u.clipCanvas(c, clip, func() {
-		conn, routing, exit := u.settingsTops()
-		u.paintSetConnection(c, x, conn, w)
-		u.paintSetRouting(c, x, routing, w)
-		u.paintSetExit(c, x, exit, w)
+		conn, routing, exit, look := u.settingsLayout()
+		u.paintSetConnection(c, conn)
+		u.paintSetRouting(c, routing)
+		u.paintSetExit(c, exit)
+		u.paintSetLook(c, look)
 	})
 	u.clipSpots(start, clip)
 	u.paintSetScrollbar(c)
@@ -190,7 +238,8 @@ func lanAuthHint(s clientSettings) string {
 // chips), the mixed port, LAN sharing and the tunnel family. Everything else
 // the old card carried (API port, MTU, timeout, DNS leak protection) is
 // internalized in normalize and no longer drawn at all.
-func (u *natUI) paintSetConnection(c *walk.Canvas, x, y, w float64) {
+func (u *natUI) paintSetConnection(c *walk.Canvas, b setBox) {
+	x, y, w := b.x, b.y, b.w
 	cy := u.card(c, x, y, w, u.setConnHeight(), tr("连接与接管"))
 	s := u.m.set
 	u.captureRow(c, x, cy, w)
@@ -404,7 +453,8 @@ func (u *natUI) paintFamilyPopup(c *walk.Canvas, ax, ay, aw, ah float64) {
 // paintSetRouting gathers the routing preset, the default node and the domain
 // lists. Presets replace the old global/rule/direct chips; the lists stay
 // editable so a preset can still be tuned by hand.
-func (u *natUI) paintSetRouting(c *walk.Canvas, x, y, w float64) {
+func (u *natUI) paintSetRouting(c *walk.Canvas, b setBox) {
+	x, y, w := b.x, b.y, b.w
 	cy := u.card(c, x, y, w, setRoutingH, tr("分流规则"))
 	s := u.m.set
 	u.presetRow(c, x, cy, w)
@@ -527,7 +577,8 @@ func (u *natUI) paintPresetPopup(c *walk.Canvas, ax, ay, aw, ah float64) {
 // paintSetExit is the exit and startup card: the two stacked exits with their
 // region pickers, then the two startup behaviours. DNS fields are internalized
 // in normalize and not drawn anywhere on the page.
-func (u *natUI) paintSetExit(c *walk.Canvas, x, y, w float64) {
+func (u *natUI) paintSetExit(c *walk.Canvas, b setBox) {
+	x, y, w := b.x, b.y, b.w
 	cy := u.card(c, x, y, w, setExitH, tr("出口与启动"))
 	s := u.m.set
 
@@ -576,6 +627,89 @@ func (u *natUI) paintSetExit(c *walk.Canvas, x, y, w float64) {
 		u.txt(c, x+16, cy+316, w-32, 18, tr("有改动：重新连接后生效"), u.f.f9, th.warn)
 	default:
 		u.txt(c, x+16, cy+316, w-32, 18, tr("端口、地址族与接管方式在下次连接时生效"), u.f.f8, th.faint)
+	}
+}
+
+// paintSetLook is the appearance and diagnostics card: theme and language as
+// two segmented rows (the same two switches the top bar cycles, drawn here with
+// their states visible), then three one-click utilities. It fills the second
+// column under the exit card — without it the grid had a 300px hole under the
+// routing card, which read as a page that failed to load.
+func (u *natUI) paintSetLook(c *walk.Canvas, b setBox) {
+	x, y, w := b.x, b.y, b.w
+	cy := u.card(c, x, y, w, setLookH, tr("外观与诊断"))
+
+	u.txt(c, x+16, cy+setLookHeadY+7, 84, 20, tr("主题"), u.f.f10, th.text)
+	u.segmented(c, x+w-16-252, cy+setLookHeadY, 252, 30,
+		[]string{"theme:" + themeLight, "theme:" + themeDark, "theme:" + themeAuto},
+		[]string{tr("浅色"), tr("深色"), tr("跟随")},
+		"theme:"+u.lookTheme())
+
+	u.txt(c, x+16, cy+setLookHeadY+59, 84, 20, tr("语言"), u.f.f10, th.text)
+	u.segmented(c, x+w-16-252, cy+setLookHeadY+52, 252, 30,
+		[]string{"lang:" + langZH, "lang:" + langEN},
+		[]string{"中文", "English"},
+		"lang:"+u.m.set.Lang)
+
+	u.hline(c, x+16, cy+92, w-32, th.line)
+
+	// Two utilities as a pair of chips, not two more full-width rows: the card
+	// sits under a 392-tall exit card, and a third and fourth 44px row pushed the
+	// whole grid past the body on a 900px-high window.
+	chips := []struct{ id, label string }{
+		{"about:copydiag", tr("复制诊断")},
+		{"about:opendata", tr("打开数据目录")},
+	}
+	cw := (w - 32 - 10) / 2
+	for i, ch := range chips {
+		cr := u.r(x+16+float64(i)*(cw+10), cy+100, cw, 30)
+		bg := th.chip
+		if u.m.hover == ch.id {
+			bg = th.cardHover
+		}
+		u.fillRound(c, bg, cr, ctrlRadius)
+		u.strokeRound(c, th.line, cr, ctrlRadius)
+		u.textC(c, ch.label, u.f.f9, th.chipText, cr)
+		u.addSpot(ch.id, cr, true)
+	}
+}
+
+// lookTheme is the stored theme clamped to something the segmented row can
+// highlight: an older settings file may carry an empty value, and drawing three
+// unselected cells would look like the theme is off.
+func (u *natUI) lookTheme() string {
+	switch u.m.set.Theme {
+	case themeLight, themeDark, themeAuto:
+		return u.m.set.Theme
+	}
+	return themeAuto
+}
+
+// segmented draws an N-way selector as one track with a highlighted cell. The
+// settings page uses it where the choice is a small closed set and showing all
+// options beats a dropdown that hides two of three.
+func (u *natUI) segmented(c *walk.Canvas, x, y, w, h float64, ids, labels []string, active string) {
+	if len(ids) == 0 || len(ids) != len(labels) || w < 60 {
+		return
+	}
+	track := u.r(x, y, w, h)
+	u.fillRound(c, th.chip, track, ctrlRadius)
+	u.strokeRound(c, th.line, track, ctrlRadius)
+	cellW := (w - 6) / float64(len(ids))
+	for i, id := range ids {
+		cr := u.r(x+3+float64(i)*cellW, y+3, cellW, h-6)
+		switch {
+		case id == active:
+			u.fillRound(c, th.accentSoft, cr, ctrlRadius-2)
+		case u.m.hover == id:
+			u.fillRound(c, th.cardHover, cr, ctrlRadius-2)
+		}
+		col := th.chipText
+		if id == active {
+			col = th.accent
+		}
+		u.textC(c, labels[i], u.f.f9, col, cr)
+		u.addSpot(id, cr, true)
 	}
 }
 

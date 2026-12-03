@@ -1,0 +1,41 @@
+name: ci
+
+# Compile + test every push to main and every pull request. This job does not
+# produce artifacts — the shippable ZIP is built by release.yml, because it needs
+# the mihomo core and geo databases that are deliberately not in the repo.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      GOPROXY: https://proxy.golang.org,direct
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test
+        run: go test ./...
+
+      # The vendored walk tree carries two upstream "possible misuse of
+      # unsafe.Pointer" findings (gui_chrome_windows.go, qrimport_windows.go).
+      # They predate this fork and are not regressions, so the check runs with
+      # that single analyzer off rather than failing every build forever.
+      - name: Vet
+        run: go vet -unsafeptr=false ./...
+
+      - name: Build
+        run: |
+          go run ./tools/mklogo -png assets/logo.png -ico logo.ico
+          go build -trimpath -ldflags "-s -w -H windowsgui -X main.windowsGUIBuild=1" -o windgap.exe .

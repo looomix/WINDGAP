@@ -213,6 +213,21 @@ func (u *natUI) paintHomeControl(c *walk.Canvas, g homeGeo) {
 	u.button(c, x+18+bw+10, by, w-36-bw-10, 38, "go:settings", tr("设置"), false, true)
 }
 
+// chamferPath is a square with its four corners cut off, as a closed point list
+// in device pixels. It is the key's outline and the same geometry as the brand
+// mark: a hard-edged square that is missing its corners rather than rounded.
+func (u *natUI) chamferPath(x, y, side, cut float64) []walk.Point {
+	c := cut
+	s := side
+	return []walk.Point{
+		u.p(x+c, y), u.p(x+s-c, y),
+		u.p(x+s, y+c), u.p(x+s, y+s-c),
+		u.p(x+s-c, y+s), u.p(x+c, y+s),
+		u.p(x, y+s-c), u.p(x, y+c),
+		u.p(x+c, y),
+	}
+}
+
 // pad2 is a two-digit minute/second field for the attempt clock.
 func pad2(v int64) string {
 	if v < 10 {
@@ -246,8 +261,12 @@ func (u *natUI) paintConnectKey(c *walk.Canvas, cx, cy, r float64) {
 		u.strokeRound(c, th.accentLine, u.r(x0-4, y0-4, side+8, side+8), panelRadius)
 	}
 
-	fill := th.inset
-	frame := th.line
+	// Idle keeps the card surface, not th.inset: the corner notches below are
+	// punched in th.card, and an inset fill one shade darker turned those four
+	// rectangles into bright blocks — the key read as a blank white square with a
+	// plus sign behind it. Same colour, and the notches only break the frame.
+	fill := th.card
+	frame := mix(th.line, th.accent, 0.30)
 	glyph := th.accent
 	word := th.dim
 	switch {
@@ -258,16 +277,13 @@ func (u *natUI) paintConnectKey(c *walk.Canvas, cx, cy, r float64) {
 	case connecting:
 		fill, frame, glyph, word = th.card, th.accent, th.accent, th.accent
 	}
-	u.fillRound(c, fill, box, panelRadius)
-	u.strokeRound(c, frame, box, panelRadius)
-
-	// Cut corners: four shallow notches in the card colour, the same motif as
-	// the brand mark. They are punched after the frame so the border breaks at
-	// each corner instead of running past it.
-	if !connected {
-		for _, p := range [][2]float64{{x0, y0}, {x0 + side - 14, y0}, {x0, y0 + side - 14}, {x0 + side - 14, y0 + side - 14}} {
-			u.fillRect(c, th.card, u.r(p[0], p[1], 14, 14))
-		}
+	if connected {
+		u.fillRound(c, fill, box, panelRadius)
+	} else {
+		// The cut-corner square is drawn as one closed octagon instead of a
+		// rounded rect with the corners painted over: the old punch-out left four
+		// bright blocks on the card and broke the frame into a plus sign.
+		u.polylineW(c, frame, u.chamferPath(x0, y0, side, 12), 1.2)
 	}
 
 	// Connecting: one light band sweeping down the face.
@@ -289,12 +305,15 @@ func (u *natUI) paintConnectKey(c *walk.Canvas, cx, cy, r float64) {
 		u.powerGlyph(c, cx, gy, g, glyph)
 	}
 
-	label := tr("连接")
+	// The caption names the state, not the verb: the button under the card owns
+	// "连接/断开", and a key captioned "连接" above that button read as two
+	// identical controls.
+	label := tr("待连接")
 	switch {
 	case connected && u.m.proxyLost:
 		label = tr("直连中")
 	case connected:
-		label = tr("已连接")
+		label = tr("已连通")
 	case winding:
 		label = tr("断开中")
 		if u.m.cancelling {

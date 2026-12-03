@@ -11,12 +11,15 @@ import "testing"
 // asserts against that range rather than a seeded constant — and it drags the
 // handle by a fraction of its movable span instead of clicking mid-track, which
 // lands inside the handle once the page is only a little taller than the body.
+//
+// The window is deliberately narrow: at two columns the grid fits the body and
+// there is nothing to drag, which TestSettingsGridFits covers.
 func TestScrollbarDrag(t *testing.T) {
-	u := &natUI{m: newNatModel(), k: 1, dw: 1080}
+	u := &natUI{m: newNatModel(), k: 1, dw: 900}
 	u.clampSetScroll()
 	max := u.m.setScrollMax
 	if max <= 0 {
-		t.Fatal("the settings page must overflow the body for this test")
+		t.Fatal("the single-column settings page must overflow the body for this test")
 	}
 
 	trackTop, trackH, thumbTop, thumbH := u.scrollbarGeom()

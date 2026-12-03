@@ -22,6 +22,7 @@ WINDGAP 是 [hezhanleiok/xehn](https://github.com/hezhanleiok/xehn)（GPL-3.0）
 | 配色 | 蓝色玻璃拟态、极光渐变背景 | 纸感暖白／玄武黑，松绿主色 + 陶土辅色，无蓝色 |
 | 字体 | 系统黑体单一字阶 | 内置 Barlow 承担标题与大号数字，中文仍用系统黑体 |
 | 形态 | 大圆角、胶囊按钮、投影卡片 | 4px 切角卡片、1px 细描边、无投影、方形开关与方形连接键 |
+| 设置页 | 单列纵向长滚动 | 两栏网格：连接与接管 / 分流规则，出口与启动 / 外观与诊断，宽窗口一屏读完 |
 | 背景 | 波浪 + 极光渐变 | 平涂纸面 + 细点阵 + 一条斜向细线 |
 | 图标 | 原有品牌图形 | 重新绘制的 WINDGAP 标记（切角方块 + 风线），由代码生成 |
 
@@ -42,11 +43,11 @@ WINDGAP 是 [hezhanleiok/xehn](https://github.com/hezhanleiok/xehn)（GPL-3.0）
 
 ## 快速开始
 
-1. 解压便携包到任意可写目录（不是只把 exe 拿出来）。
-2. 双击 `windgap.exe`，窗口打开后点左侧「连接」。
+1. 到 [Releases](https://github.com/looomix/windgap/releases) 下载 `WINDGAP.x.y.z.zip`，解压到任意可写目录（不是只把 exe 拿出来）。
+2. 双击 `WINDGAP\windgap.exe`，窗口打开后点左侧「连接」。
 3. 首次连接会自动注册一个 WARP 账号并扫描端点。
 
-程序需要 `core\mihomo.exe`。发行包已内置；源码构建时可用设置页的「检查/下载内核」按钮下载，或手动放入该文件。
+发行包已内置 `core\mihomo.exe` 与 Geo 数据库，首次连接不需要另外下载。源码构建时程序会提示内核缺失，可用设置页「检查/下载内核」补齐。
 
 ## 构建
 
@@ -68,6 +69,20 @@ go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.0.0 -X main.w
 
 ```powershell
 go run ./tools/mklogo -png assets/logo.png -ico logo.ico
+```
+
+## 自动构建
+
+仓库带两套 GitHub Actions：
+
+- `.github/workflows/ci.yml`：每次推送 `main` 或提交 PR，在 Windows runner 上跑 `go test ./...`、`go vet`、`go build`。
+- `.github/workflows/release.yml`：推送 `v*` 标签（或手动触发并填版本号）时，下载 mihomo 内核与 Geo 数据库、打包 `WINDGAP.x.y.z.zip`、生成 `SHA256SUMS.txt`，并直接发布到 Releases。
+
+发版就是打一个标签：
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
 ## 目录

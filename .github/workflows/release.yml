@@ -1,0 +1,126 @@
+name: release
+
+# Builds the portable ZIP on a GitHub-hosted Windows runner and publishes it to
+# the Releases page. Triggered by pushing a v* tag (that is the normal path), or
+# by hand from the Actions tab with an explicit version.
+#
+# The repository deliberately does not carry the mihomo core (58 MB) or the geo
+# databases (12 MB), so the job fetches them at build time. core/download.go's
+# defaultVersion must match MIHOMO_TAG below: that constant is what the in-app
+# "repair the core" button downloads, and a mismatch would install a core older
+# than the one shipped in this ZIP.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to package, without the leading v (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+env:
+  MIHOMO_TAG: v1.19.33
+  MIHOMO_ASSET: mihomo-windows-amd64-v1.19.33.zip
+  GOPROXY: https://proxy.golang.org,direct
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install rsrc
+        run: go install github.com/akavel/rsrc@latest
+
+      - name: Put the Go bin directory on PATH
+        shell: pwsh
+        run: |
+          $bin = Join-Path (go env GOPATH) 'bin'
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Fetch mihomo core and geo databases
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path core | Out-Null
+          curl.exe -sSL --fail --retry 3 -o core.zip "https://github.com/MetaCubeX/mihomo/releases/download/$env:MIHOMO_TAG/$env:MIHOMO_ASSET"
+          Expand-Archive core.zip -DestinationPath core-tmp -Force
+          Move-Item core-tmp\mihomo-windows-amd64.exe core\mihomo.exe -Force
+          curl.exe -sSL --fail --retry 3 -o core\geosite.dat "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat"
+          curl.exe -sSL --fail --retry 3 -o core\geoip.metadb "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb"
+          Get-ChildItem core | Select-Object Name, Length
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:REF_TYPE -eq 'tag') {
+            $v = $env:REF_NAME.TrimStart('v')
+          } elseif ($env:INPUT_VERSION) {
+            $v = $env:INPUT_VERSION
+          } else {
+            $v = '0.0.0-dev'
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "Resolved version: $v"
+
+      # pack.ps1 builds the exe, verifies no local WARP credentials are baked in,
+      # stages WINDGAP\ with core + licenses, and refuses to zip a broken layout.
+      - name: Pack portable ZIP
+        shell: pwsh
+        run: |
+          # pack.ps1 falls back to a workspace-local GOPATH when this is unset,
+          # which would hide the rsrc binary installed two steps above.
+          $env:GOPATH = (go env GOPATH)
+          .\pack.ps1 -Version ${{ steps.ver.outputs.version }}
+
+      - name: Write checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lines = Get-ChildItem dist\*.zip | ForEach-Object {
+            $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash
+            "$h  $($_.Name)"
+          }
+          $lines | Set-Content -LiteralPath dist\SHA256SUMS.txt -Encoding ascii
+          Get-Content dist\SHA256SUMS.txt
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WINDGAP-${{ steps.ver.outputs.version }}
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: WINDGAP ${{ steps.ver.outputs.version }}
+          files: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
+          body: |
+            Windows 便携包：解压后双击 `WINDGAP\windgap.exe`，无需安装。
+
+            包里已经带好 mihomo 内核与 Geo 数据库，首次连接不需要另外下载。
+            校验：见 `SHA256SUMS.txt`。
+
+            本项目是 [hezhanleiok/xehn](https://github.com/hezhanleiok/xehn)（GPL-3.0）的界面重绘版，
+            同样以 GPL-3.0 发布。内置的 mihomo 内核亦为 GPL-3.0，许可证随包附带。
