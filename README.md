@@ -1,32 +1,9 @@
 # WINDGAP · 风隙
 
 Cloudflare WARP 的 Windows 客户端：扫描可用端点、一键建立隧道，出口 IP／延迟／流量在一屏内看清。
-界面层整体重做，扫描与隧道引擎沿用上游实现。
+界面层整体重做，扫描与隧道引擎沿用上游实现。另带一个 Android 客户端，同一套配色与字阶。
 
 ![浅色主题首页](docs/screenshots/home-light.png)
-
-## 这是什么
-
-WINDGAP 是 [hezhanleiok/xehn](https://github.com/hezhanleiok/xehn)（GPL-3.0）的二次开发版本。
-原项目的扫描器、账号注册、mihomo 核心编排、分流与健康检查全部保留；**界面层（导航结构、配色、字体、控件形态、图标与品牌）重绘**，
-不再使用原来的左侧栏 + 居中圆盘方案。
-
-按 GPL-3.0 的要求，本项目继续以 GPL-3.0 发布，并保留上游作者的著作权署名，详见 [许可与致谢](#许可与致谢)。
-
-## 界面变化
-
-| | 上游 xehn | WINDGAP |
-|---|---|---|
-| 导航 | 左侧竖排栏 | 顶部横向标签栏，下划线指示当前页 |
-| 首页结构 | 居中连接圆盘 + 下方三张信息卡 | 左侧「会话」控制台 + 右侧数据区，流量图独占整行 |
-| 配色 | 蓝色玻璃拟态、极光渐变背景 | 纸感暖白／玄武黑，松绿主色 + 陶土辅色，无蓝色 |
-| 字体 | 系统黑体单一字阶 | 内置 Barlow 承担标题与大号数字，中文仍用系统黑体 |
-| 形态 | 大圆角、胶囊按钮、投影卡片 | 4px 切角卡片、1px 细描边、无投影、方形开关与方形连接键 |
-| 设置页 | 单列纵向长滚动 | 两栏网格：连接与接管 / 分流规则，出口与启动 / 外观与诊断，宽窗口一屏读完 |
-| 背景 | 波浪 + 极光渐变 | 平涂纸面 + 细点阵 + 一条斜向细线 |
-| 图标 | 原有品牌图形 | 重新绘制的 WINDGAP 标记（切角方块 + 风线），由代码生成 |
-
-![深色主题首页](docs/screenshots/home-dark.png)
 
 ## 功能
 
@@ -49,27 +26,7 @@ WINDGAP 是 [hezhanleiok/xehn](https://github.com/hezhanleiok/xehn)（GPL-3.0）
 
 发行包已内置 `core\mihomo.exe` 与 Geo 数据库，首次连接不需要另外下载。源码构建时程序会提示内核缺失，可用设置页「检查/下载内核」补齐。
 
-## 构建
-
-需要 Go 1.26+、Windows 10/11，以及 `rsrc`（把清单与图标编进 exe）：
-
-```powershell
-go install github.com/akavel/rsrc@latest
-$env:GOPATH\bin\rsrc.exe -manifest app.manifest -ico logo.ico -o rsrc_windows_amd64.syso -arch amd64
-go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.0.0 -X main.windowsGUIBuild=1" -o windgap.exe .
-```
-
-打包成便携 ZIP（需要先准备 `core\mihomo.exe`）：
-
-```powershell
-.\pack.ps1 -Version 1.0.0
-```
-
-重新生成品牌图标（`assets/logo.png` 与 `logo.ico` 都由代码绘制，不依赖外部素材）：
-
-```powershell
-go run ./tools/mklogo -png assets/logo.png -ico logo.ico
-```
+Android 版在 [android/](android/README.md)：Kotlin + Compose，走官方 WireGuard 隧道库，只做 WARP 一条闭环。
 
 ## 自动构建
 
@@ -96,6 +53,7 @@ windgap/
 ├── gui_i18n_windows.go      中英文案表
 ├── gui_page_*.go            模式 / 设置 / 日志 / 关于
 ├── internal/core/           mihomo 编排（沿用上游）
+├── android/                 Android 客户端（Kotlin + Compose）
 ├── tools/mklogo/            品牌图标生成器
 └── docs/DESIGN.md           视觉规范：色板、字阶、间距、组件
 ```
@@ -108,5 +66,6 @@ windgap/
 - GUI 基于 [lxn/walk](https://github.com/lxn/walk)（BSD-3-Clause，见 `third_party/walk/LICENSE`）。
 - 内置字体 Barlow 采用 SIL Open Font License 1.1（`assets/fonts/`）。
 - 运行时核心 mihomo 为 GPL-3.0，第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- Android 隧道库为官方 `com.wireguard.android:tunnel`，版权归 WireGuard LLC。
 
 程序只在你自己的设备上配置一条加密隧道，不提供也不代理任何服务器资源；按「现状」提供，不对可用性、速度或适用性作任何承诺。
