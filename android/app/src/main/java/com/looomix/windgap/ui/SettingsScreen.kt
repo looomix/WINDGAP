@@ -3,6 +3,7 @@ package com.looomix.windgap.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,11 +51,14 @@ fun SettingsScreen(
     onTheme: (ThemeMode) -> Unit,
     onReRegister: () -> Unit,
     onClearLogs: () -> Unit,
+    onImport: (String) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
     var confirmReset by remember { mutableStateOf(false) }
+    var importOpen by remember { mutableStateOf(false) }
+    var paste by remember { mutableStateOf("") }
 
     Column(
         modifier
@@ -117,7 +123,9 @@ fun SettingsScreen(
         }
 
         SectionCard("设备") {
-            KeyValue("账号", state.account?.accountId?.take(12)?.plus("…") ?: "尚未注册")
+            KeyValue("账号", state.account?.shortId ?: "尚未注册")
+            Spacer(Modifier.height(10.dp))
+            KeyValue("本机身份数", "${state.identities}")
             Spacer(Modifier.height(10.dp))
             KeyValue("本机公钥", state.account?.publicKey?.take(16)?.plus("…") ?: "—")
             Spacer(Modifier.height(10.dp))
@@ -132,11 +140,16 @@ fun SettingsScreen(
             )
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlineButton("导入配置", warn = false) {
+                    paste = ""
+                    importOpen = true
+                }
                 OutlineButton("重新注册设备", warn = true) { confirmReset = true }
                 OutlineButton("复制诊断", warn = false) {
                     val diag = buildString {
                         appendLine("WINDGAP Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                        appendLine("phase=${state.phase} endpoint=${state.endpointHost}")
+                        appendLine("abi=${Build.SUPPORTED_ABIS.firstOrNull() ?: "-"} sdk=${Build.VERSION.SDK_INT}")
+                        appendLine("phase=${state.phase} endpoint=${state.endpointHost} identities=${state.identities}")
                         appendLine("exit=${state.exitIp ?: "-"} loc=${state.exitCountry ?: "-"}")
                         appendLine("rx=${state.rxBytes} tx=${state.txBytes}")
                         appendLine("account=${state.account?.accountId ?: "-"}")
@@ -182,6 +195,44 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmReset = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (importOpen) {
+        AlertDialog(
+            onDismissRequest = { importOpen = false },
+            title = { Text("导入配置") },
+            text = {
+                Column {
+                    Text(
+                        "粘贴 wg-quick 配置（[Interface] / [Peer] 段）或桌面版导出的 JSON。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.dim,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = paste,
+                        onValueChange = { paste = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp),
+                        placeholder = { Text("[Interface]\nPrivateKey = …", style = MaterialTheme.typography.bodySmall) },
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = p.accent,
+                            unfocusedBorderColor = p.line,
+                        ),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (onImport(paste)) importOpen = false
+                }) { Text("导入") }
+            },
+            dismissButton = {
+                TextButton(onClick = { importOpen = false }) { Text("取消") }
             },
         )
     }
