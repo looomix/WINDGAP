@@ -1,6 +1,10 @@
 package com.looomix.windgap
 
 import com.looomix.windgap.core.WarpRegistrar
+import com.looomix.windgap.core.WgConfig
+import com.wireguard.config.Config as WgTunnelConfig
+import java.io.BufferedReader
+import java.io.StringReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -84,5 +88,26 @@ class WarpRegistrarTest {
             .exceptionOrNull()
         assertTrue(e is IllegalStateException)
         assertTrue(e!!.message!!.contains("config"))
+    }
+
+    /**
+     * The registration reply has to survive all the way into the tunnel
+     * backend's own parser: a key of the wrong length or a malformed endpoint
+     * fails there, not here, and only on the device.
+     */
+    @Test
+    fun parsedAccountBecomesAConfigTheBackendAccepts() {
+        val a = WarpRegistrar.parseResponse(
+            flat,
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+            "162.159.192.1",
+        )
+        val text = WgConfig.build(a, "162.159.192.1")
+        val config = WgTunnelConfig.parse(BufferedReader(StringReader(text)))
+        assertEquals(1280, config.`interface`.mtu.get())
+        assertEquals(1, config.peers.size)
+        assertEquals("bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", config.peers.first().publicKey.toBase64())
+        assertTrue(config.`interface`.addresses.map { it.toString() }.contains("172.16.0.2/32"))
     }
 }
