@@ -25,6 +25,8 @@
   注册接口被墙、但你在桌面版注册过，就把身份搬进来用。
 - **切网重建**：Wi-Fi 与蜂窝切换后自动重建隧道，会话计时不清零。
 - **固定对端公钥**：注册响应里的服务端公钥必须等于 WARP 的，否则直接中止，避免被引导到第三方。
+- **测速选路**：设置页可对 6 个接入点做 TCP 往返计时，一键切到最快的那条；延迟在接入点行内显示。
+- **手动指定**：填 `host:port`（支持域名、IPv4、`[IPv6]:port`），端口写死时优先走这条路径。
 
 ## 与桌面版的差别
 
@@ -33,6 +35,8 @@
 | 隧道 | mihomo 内核（AWG / MASQUE / Psiphon / VPN Gate / 分流 / TUN） | WireGuard，WARP 官方口径 |
 | 接入点 | 节点表，多协议 | 6 个 WARP 接入点 |
 | 分流规则 | 支持 | 无，全局接管 |
+| 测速选路 | 支持 | 支持，设置页一键选最快 |
+| 手动接入点 | 支持 | 支持，`host:port` |
 | 多身份 | 账号轮换 | 多身份保存，失败自动切换 |
 | 界面 | walk 自绘 + GDI | Compose |
 
@@ -69,8 +73,9 @@ app/src/main/java/com/looomix/windgap/
 ├── MainActivity.kt          单 Activity，主题跟随设置
 ├── WindgapViewModel.kt      隧道状态机、注册、统计轮询、日志环形缓冲
 ├── core/
-│   ├── Endpoints.kt         接入点表与端口候选
+│   ├── Endpoints.kt         接入点表与端口候选、host:port 解析
 │   ├── Paths.kt             探测顺序：先扫默认端口再换端口
+│   ├── Probe.kt             接入点 TCP 往返计时与排序
 │   ├── WarpAccount.kt       身份模型 + 多身份存储
 │   ├── ConfigImport.kt      wg-quick / JSON 导入
 │   ├── WarpRegistrar.kt     WARP 注册接口（对端公钥固定）
@@ -79,22 +84,25 @@ app/src/main/java/com/looomix/windgap/
 └── ui/
     ├── Theme.kt             双主题调色板与字体
     ├── Components.kt        卡片、八边形连接键、分段选择、标签栏
-    ├── HomeScreen.kt        连接键 + 会话 + 流量 + 接入点
+    ├── HomeScreen.kt        连接键 + 会话 + 流量 + 接入点延迟
     ├── LogsScreen.kt        可筛选、可复制的运行日志
-    ├── SettingsScreen.kt    接入点、外观、设备、关于
+    ├── SettingsScreen.kt    接入点（测速 / 手动）、外观、设备、关于
     └── WindgapApp.kt        品牌栏、标签栏、VPN 授权流程
 ```
 
 ## 测试
 
-`app/src/test` 里四套纯 JVM 测试，不需要设备或模拟器：
+`app/src/test` 里五套纯 JVM 测试，不需要设备或模拟器：
 
 - `CoreTest`：配置生成（地址族、全量路由、端口、脱敏）、时长格式、字节单位、接入点回退。
 - `WarpRegistrarTest`：注册响应的扁平/带壳/错误三种形状、对端公钥不匹配时拒绝、配置能被后端解析。
 - `ImportAndPathsTest`：wg-quick 与 JSON 导入、IPv6/DNS 主机名解析、探测顺序与预算。
+- `ProbeAndPortTest`：`host:port` 解析的合法与非法输入、固定端口排序、测速排序规则。
 - `ScreenSmokeTest`：在 Robolectric 真实窗口里把首页/日志/设置按手机尺寸组合一遍，
   捕捉编译器看不到的问题（资源缺失、主题读取、测量期异常）。
 
 ## 许可
 
-GPL-3.0，与上游 `hezhanleiok/xehn` 一致。WireGuard 名称与 Android 隧道库版权归 WireGuard LLC。
+GPL-3.0，全文见仓库根目录 `LICENSE`。
+
+隧道能力来自官方 `com.wireguard.android:tunnel`（Apache-2.0），WireGuard 名称与 Android 隧道库版权归 WireGuard LLC；界面基于 Jetpack Compose 与 AndroidX（Apache-2.0）；字体 Barlow 采用 SIL OFL 1.1。完整清单与桌面端依赖一并列在根目录 README 的「许可与致谢」。
