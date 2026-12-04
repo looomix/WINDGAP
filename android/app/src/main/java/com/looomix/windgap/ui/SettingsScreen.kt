@@ -43,6 +43,7 @@ import com.looomix.windgap.Phase
 import com.looomix.windgap.ThemeMode
 import com.looomix.windgap.UiState
 import com.looomix.windgap.core.Endpoints
+import com.looomix.windgap.core.Probe
 
 @Composable
 fun SettingsScreen(
@@ -52,6 +53,8 @@ fun SettingsScreen(
     onReRegister: () -> Unit,
     onClearLogs: () -> Unit,
     onImport: (String) -> Boolean,
+    onProbe: () -> Unit,
+    onManual: (String) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalPalette.current
@@ -59,6 +62,8 @@ fun SettingsScreen(
     var confirmReset by remember { mutableStateOf(false) }
     var importOpen by remember { mutableStateOf(false) }
     var paste by remember { mutableStateOf("") }
+    var manualOpen by remember { mutableStateOf(false) }
+    var manual by remember { mutableStateOf("") }
 
     Column(
         modifier
@@ -93,12 +98,30 @@ fun SettingsScreen(
                         color = p.ink,
                         modifier = Modifier.weight(1f),
                     )
+                    Text(
+                        Probe.label(state.latency[endpoint.host]),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.latency[endpoint.host] != null) p.dim else p.faint,
+                    )
+                    Spacer(Modifier.width(10.dp))
                     Text(endpoint.host, style = MaterialTheme.typography.bodySmall, color = p.faint)
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlineButton(
+                    if (state.probing) "测速中…" else "测速并选最快",
+                    warn = false,
+                ) { if (!state.probing) onProbe() }
+                OutlineButton("手动指定", warn = false) {
+                    manual = "${state.endpointHost}:${state.port}"
+                    manualOpen = true
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             Text(
-                "换接入点会在下次连接时生效；已连接时先断开。",
+                "换接入点会在下次连接时生效；已连接时先断开。" +
+                    "当前端口 ${state.port}，测速只测这个端口，不建立隧道。",
                 style = MaterialTheme.typography.bodySmall,
                 color = p.faint,
             )
@@ -195,6 +218,42 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmReset = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (manualOpen) {
+        AlertDialog(
+            onDismissRequest = { manualOpen = false },
+            title = { Text("手动指定接入点") },
+            text = {
+                Column {
+                    Text(
+                        "填 host:port，例如 162.159.192.1:2408；只填 host 则端口按当前值。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.dim,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = manual,
+                        onValueChange = { manual = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = p.accent,
+                            unfocusedBorderColor = p.line,
+                        ),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (onManual(manual)) manualOpen = false
+                }) { Text("使用") }
+            },
+            dismissButton = {
+                TextButton(onClick = { manualOpen = false }) { Text("取消") }
             },
         )
     }
