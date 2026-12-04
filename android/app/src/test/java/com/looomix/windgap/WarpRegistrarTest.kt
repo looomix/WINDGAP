@@ -44,7 +44,7 @@ class WarpRegistrarTest {
 
     private val enveloped = """
         {"result": {"id": "device-1", "token": "tok-1", "config": {
-          "peers": [{"public_key": "peer-key"}],
+          "peers": [{"public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="}],
           "interface": {"addresses": {"v4": "172.16.0.2", "v6": ""}}
         }}, "success": true, "errors": [], "messages": []}
     """.trimIndent()
@@ -67,9 +67,8 @@ class WarpRegistrarTest {
     @Test
     fun envelopedResponseParses() {
         val a = WarpRegistrar.parseResponse(enveloped, "priv", "pub", "188.114.96.1")
-        assertEquals("peer-key", a.peerPublicKey)
+        assertEquals("bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", a.peerPublicKey)
         assertEquals("device-1", a.accountId)
-        assertEquals("tok-1", a.token)
         assertEquals("188.114.96.1", a.endpointHost)
     }
 
@@ -80,6 +79,18 @@ class WarpRegistrarTest {
         assertTrue(e is IllegalStateException)
         assertTrue(e!!.message!!.contains("1001"))
         assertTrue(e.message!!.contains("Invalid public key"))
+    }
+
+    @Test
+    fun foreignPeerKeyIsRefused() {
+        val tampered = flat.replace(
+            "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+        val e = runCatching { WarpRegistrar.parseResponse(tampered, "priv", "pub", "162.159.192.1") }
+            .exceptionOrNull()
+        assertTrue(e is IllegalStateException)
+        assertTrue(e!!.message!!.contains("中间人"))
     }
 
     @Test

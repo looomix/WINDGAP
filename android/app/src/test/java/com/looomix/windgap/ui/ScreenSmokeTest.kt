@@ -41,7 +41,6 @@ class ScreenSmokeTest {
         addressV4 = "172.16.0.2",
         addressV6 = "2606:4700:110:8a36::1",
         accountId = "8f3c1d0a-77b2-4a55-9c2e-1b7f6a3d5e21",
-        token = "tok",
         endpointHost = "162.159.192.1",
     )
 
@@ -60,6 +59,7 @@ class ScreenSmokeTest {
         exitCountry = "HK",
         rxBytes = 18_940_211,
         txBytes = 3_204_115,
+        connectedPath = "162.159.192.1:2408",
     )
 
     @Test
@@ -90,6 +90,7 @@ class ScreenSmokeTest {
             onTheme = {},
             onReRegister = {},
             onClearLogs = {},
+            onImport = { true },
         )
     }
 
@@ -128,7 +129,7 @@ class ScreenSmokeTest {
         val sampleLogs = listOf(
             LogLine("10:31:02", "已载入本机 WARP 身份"),
             LogLine("10:31:09", "正在接入 162.159.192.1:2408"),
-            LogLine("10:31:10", "隧道已建立"),
+            LogLine("10:31:10", "隧道已建立（握手确认）"),
             LogLine("10:31:11", "出口 104.16.132.229 · HK"),
             LogLine("10:33:40", "下行采样 18.9 MB / 上行 3.2 MB"),
             LogLine("10:34:02", "出口信息暂时取不到（网络或 DNS 受限）", warn = true),

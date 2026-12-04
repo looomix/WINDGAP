@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   apk:
-    name: build debug apk
+    name: test and build debug apk
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -30,17 +30,20 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: test
+        run: gradle :app:testDebugUnitTest --no-daemon --console=plain
+
       - name: build
         run: gradle :app:assembleDebug --no-daemon --console=plain
 
       - name: report
         run: |
           ls -l app/build/outputs/apk/debug/
-          sha256sum app/build/outputs/apk/debug/app-debug.apk | tee apk.sha256
+          sha256sum app/build/outputs/apk/debug/*.apk | tee apk.sha256
 
       - uses: actions/upload-artifact@v4
         with:
           name: windgap-android-debug
           path: |
-            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/debug/*.apk
             android/apk.sha256
