@@ -16,7 +16,6 @@ class CoreTest {
         addressV4 = "172.16.0.2",
         addressV6 = "2606:4700:110:8a36::1",
         accountId = "abc",
-        token = "tok",
         endpointHost = "162.159.192.1",
     )
 
@@ -35,6 +34,15 @@ class CoreTest {
         assertTrue(text.contains("Address = 172.16.0.2/32"))
         assertTrue(!text.contains("/128"))
         assertTrue(text.contains("Endpoint = 188.114.96.1:2408"))
+    }
+
+    @Test
+    fun configHonoursAnAlternatePortAndRedactsTheKey() {
+        val text = WgConfig.build(account, "162.159.192.1", 500)
+        assertTrue(text.contains("Endpoint = 162.159.192.1:500"))
+        val redacted = WgConfig.redact(text)
+        assertTrue(redacted.contains("PrivateKey = <redacted>"))
+        assertTrue(!redacted.contains(account.privateKey))
     }
 
     @Test
