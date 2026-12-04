@@ -3,9 +3,7 @@ package com.looomix.windgap.core
 import java.util.Locale
 
 /** One WARP ingress candidate. */
-data class Endpoint(val label: String, val host: String) {
-    val authority: String get() = "$host:2408"
-}
+data class Endpoint(val label: String, val host: String)
 
 /**
  * The anycast addresses Cloudflare answers WARP handshakes on. The list stays
@@ -25,10 +23,15 @@ object Endpoints {
         Endpoint("188.114.97.1", "188.114.97.1"),
     )
 
+    /**
+     * Ports WARP listens on. 2408 is the default and the first thing a hostile
+     * network eats; 500 and 4500 stay open far more often, and the registration
+     * reply lists all of them under `config.peers[].endpoint.ports`.
+     */
+    val ports: List<Int> = listOf(2408, 500, 1701, 4500)
+
     fun byHost(host: String?): Endpoint =
         all.firstOrNull { it.host == host } ?: automatic
-
-    fun format(host: String): String = "$host:2408"
 
     /** Seconds as m:ss, hours as h:mm:ss — the same shapes the desktop clock uses. */
     fun clock(seconds: Long): String {

@@ -2,12 +2,12 @@ package com.looomix.windgap.core
 
 /**
  * Builds the wg-quick text the tunnel backend parses. Kept as a string rather
- * than an object graph so a failed connection can log the config verbatim, with
- * the private key the only field redacted at the call site.
+ * than an object graph so a failed attempt can log it verbatim — [redact] is the
+ * only path a config takes into the log ring.
  */
 object WgConfig {
 
-    fun build(account: WarpAccount, host: String): String {
+    fun build(account: WarpAccount, host: String, port: Int = 2408): String {
         val addresses = buildList {
             add("${account.addressV4}/32")
             if (account.addressV6.isNotBlank()) add("${account.addressV6}/128")
@@ -23,8 +23,13 @@ object WgConfig {
             [Peer]
             PublicKey = ${account.peerPublicKey}
             AllowedIPs = 0.0.0.0/0, ::/0
-            Endpoint = $host:2408
+            Endpoint = $host:$port
             PersistentKeepalive = 25
         """.trimIndent()
     }
+
+    /** Same text with the key masked, safe to put in the log ring. */
+    fun redact(text: String): String = text.replace(KEY_LINE, "PrivateKey = <redacted>")
+
+    private val KEY_LINE = Regex("(?m)^PrivateKey\\s*=.*$")
 }
