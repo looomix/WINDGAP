@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Pre-API-26 launcher icon: the same mark on the same tile, as one vector, so
+  the APK still carries exactly one icon at every density instead of five PNG
+  sets. From API 26 up the adaptive icon in mipmap-anydpi-v26 takes over.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#1B4133"
+        android:pathData="M26,2 H82 A24,24 0 0 1 106,26 V82 A24,24 0 0 1 82,106 H26 A24,24 0 0 1 2,82 V26 A24,24 0 0 1 26,2 Z" />
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="1.36"
+        android:scaleY="1.36">
+        <path
+            android:fillColor="#F6F0E2"
+            android:fillType="evenOdd"
+            android:pathData="M17.82,44.82 L92.34,18.25 L92.34,24.30 L21.06,50.87 Z M17.82,58.86 L92.34,32.29 L92.34,38.34 L21.06,64.91 Z M17.82,72.90 L92.34,46.33 L92.34,52.38 L21.06,78.95 Z M63.19,10.66 L55.09,101.38 L58.31,101.66 L66.41,10.94 Z" />
+    </group>
+</vector>
