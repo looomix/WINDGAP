@@ -118,6 +118,14 @@ class AccountStore(context: Context) {
         prefs.edit().putString(KEY_ENDPOINT, value).apply()
     }
 
+    /** Port the user insists on, overriding the sweep order. */
+    fun port(): Int? = prefs.getInt(KEY_PORT, 0).takeIf { it in 1..65535 }
+
+    fun setPort(value: Int?) {
+        if (value == null || value !in 1..65535) prefs.edit().remove(KEY_PORT).apply()
+        else prefs.edit().putInt(KEY_PORT, value).apply()
+    }
+
     /** The endpoint and port that last carried a verified handshake. */
     fun lastPath(): Pair<String, Int>? {
         val host = prefs.getString(KEY_PATH_HOST, null) ?: return null
@@ -151,6 +159,7 @@ class AccountStore(context: Context) {
         const val LEGACY_ACCOUNT = "account"
         const val KEY_THEME = "theme"
         const val KEY_ENDPOINT = "endpoint"
+        const val KEY_PORT = "port"
         const val KEY_PATH_HOST = "path_host"
         const val KEY_PATH_PORT = "path_port"
     }

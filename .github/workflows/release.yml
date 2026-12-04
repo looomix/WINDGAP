@@ -122,5 +122,6 @@ jobs:
             包里已经带好 mihomo 内核与 Geo 数据库，首次连接不需要另外下载。
             校验：见 `SHA256SUMS.txt`。
 
-            本项目是 [hezhanleiok/xehn](https://github.com/hezhanleiok/xehn)（GPL-3.0）的界面重绘版，
-            同样以 GPL-3.0 发布。内置的 mihomo 内核亦为 GPL-3.0，许可证随包附带。
+            本项目以 GPL-3.0 发布。打包内的 mihomo 内核、Psiphon 与 Geo 数据均为 GPL-3.0，
+            许可证与逐项声明随包附带（`licenses/`、`THIRD_PARTY_NOTICES.md`）；
+            全部参考与依赖项目列于 README 的「许可与致谢」。
