@@ -30,8 +30,62 @@ object Endpoints {
      */
     val ports: List<Int> = listOf(2408, 500, 1701, 4500)
 
+    /** Known hosts keep their label; anything else falls back to "自动". */
     fun byHost(host: String?): Endpoint =
         all.firstOrNull { it.host == host } ?: automatic
+
+    /** Any host the user typed, including ones that are not in [all]. */
+    fun mustFind(host: String?): Endpoint? {
+        val clean = host?.trim().orEmpty()
+        if (clean.isEmpty()) return null
+        return all.firstOrNull { it.host == clean } ?: Endpoint(clean, clean)
+    }
+
+    /**
+     * Accepts "1.2.3.4", "1.2.3.4:500", "[2606:4700::1]:2408" and
+     * "engage.cloudflareclient.com:2408". Port defaults to 2408, and anything
+     * that is not a host with an optional numeric port is rejected rather than
+     * guessed at.
+     */
+    fun parseHostPort(input: String): Pair<String, Int>? {
+        val text = input.trim()
+        if (text.isEmpty()) return null
+        val host: String
+        val port: Int
+        if (text.startsWith("[")) {
+            val end = text.indexOf(']')
+            if (end <= 1) return null
+            host = text.substring(1, end)
+            val rest = text.substring(end + 1)
+            port = if (rest.startsWith(":")) {
+                rest.drop(1).toIntOrNull() ?: return null
+            } else if (rest.isEmpty()) {
+                2408
+            } else {
+                return null
+            }
+        } else {
+            val colons = text.count { it == ':' }
+            when {
+                colons == 0 -> {
+                    host = text
+                    port = 2408
+                }
+                colons == 1 -> {
+                    host = text.substringBefore(':')
+                    port = text.substringAfter(':').toIntOrNull() ?: return null
+                }
+                else -> {
+                    // Bare IPv6 literal: no port, no brackets.
+                    host = text
+                    port = 2408
+                }
+            }
+        }
+        if (host.isEmpty() || host.contains(' ')) return null
+        if (port !in 1..65535) return null
+        return host to port
+    }
 
     /** Seconds as m:ss, hours as h:mm:ss — the same shapes the desktop clock uses. */
     fun clock(seconds: Long): String {
