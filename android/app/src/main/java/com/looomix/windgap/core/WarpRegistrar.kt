@@ -1,6 +1,7 @@
 package com.looomix.windgap.core
 
 import com.wireguard.crypto.KeyPair
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -60,28 +61,53 @@ object WarpRegistrar {
             if (code !in 200..299) {
                 throw IllegalStateException("注册失败 HTTP $code ${text.take(160)}")
             }
-            return parse(text, keyPair, endpointHost)
+            return try {
+                parseResponse(text, keyPair.privateKey.toBase64(), keyPair.publicKey.toBase64(), endpointHost)
+            } catch (e: JSONException) {
+                throw IllegalStateException("注册响应无法解析：${text.take(160)}", e)
+            }
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun parse(text: String, keyPair: KeyPair, endpointHost: String): WarpAccount {
+    /**
+     * Two shapes come back from this API depending on which gateway answers:
+     * the flat device object (`id`/`token`/`config` at the top level) and the
+     * enveloped one (`{"result": {...}}`). Errors always arrive enveloped with
+     * `success: false`, so they are reported before the shape is guessed.
+     */
+    internal fun parseResponse(
+        text: String,
+        privateKey: String,
+        publicKey: String,
+        endpointHost: String,
+    ): WarpAccount {
         val root = JSONObject(text)
-        val result = root.getJSONObject("result")
-        val config = result.getJSONObject("config")
-        val iface = config.getJSONObject("interface")
-        val addresses = iface.optJSONObject("addresses") ?: JSONObject()
-        val peer = config.getJSONArray("peers").getJSONObject(0)
+        if (root.has("success") && !root.optBoolean("success", true)) {
+            val detail = root.optJSONArray("errors")?.let { errors ->
+                (0 until errors.length()).mapNotNull { i ->
+                    errors.optJSONObject(i)?.let { "${it.optInt("code")} ${it.optString("message")}".trim() }
+                }.joinToString("；")
+            }.orEmpty()
+            throw IllegalStateException("注册被拒绝：${detail.ifBlank { text.take(160) }}")
+        }
+        val node = root.optJSONObject("result") ?: root
+
+        val config = node.optJSONObject("config")
+            ?: throw IllegalStateException("注册响应里没有 config：${text.take(160)}")
+        val addresses = config.optJSONObject("interface")?.optJSONObject("addresses") ?: JSONObject()
+        val peer = config.optJSONArray("peers")?.optJSONObject(0)
+            ?: throw IllegalStateException("注册响应里没有 peer：${text.take(160)}")
 
         return WarpAccount(
-            privateKey = keyPair.privateKey.toBase64(),
-            publicKey = keyPair.publicKey.toBase64(),
+            privateKey = privateKey,
+            publicKey = publicKey,
             peerPublicKey = peer.getString("public_key"),
             addressV4 = addresses.optString("v4").ifBlank { "172.16.0.2" },
             addressV6 = addresses.optString("v6"),
-            accountId = result.optString("id"),
-            token = result.optString("token"),
+            accountId = node.optString("id").ifBlank { node.optJSONObject("account")?.optString("id").orEmpty() },
+            token = node.optString("token").ifBlank { node.optJSONObject("account")?.optString("token").orEmpty() },
             endpointHost = endpointHost,
         )
     }
