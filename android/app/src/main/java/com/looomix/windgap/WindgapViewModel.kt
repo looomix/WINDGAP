@@ -10,11 +10,15 @@ import com.looomix.windgap.core.AccountStore
 import com.looomix.windgap.core.ConfigImport
 import com.looomix.windgap.core.Endpoints
 import com.looomix.windgap.core.Paths
+import com.looomix.windgap.core.Probe
 import com.looomix.windgap.core.TunnelController
 import com.looomix.windgap.core.WarpAccount
 import com.looomix.windgap.core.WarpRegistrar
 import com.wireguard.android.backend.Tunnel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,6 +68,11 @@ data class UiState(
     /** Endpoint:port that actually answered, shown in the session card. */
     val connectedPath: String? = null,
     val identities: Int = 0,
+    /** Port the user pinned, or 2408 when the sweep order decides. */
+    val port: Int = 2408,
+    /** Endpoint host -> TCP round trip in ms, empty until "测速" runs. */
+    val latency: Map<String, Long?> = emptyMap(),
+    val probing: Boolean = false,
 )
 
 /**
@@ -110,6 +119,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                 theme = ThemeMode.of(store.theme()),
                 endpointHost = store.endpoint() ?: Endpoints.automatic.host,
                 identities = store.count(),
+                port = store.port() ?: 2408,
             )
         }
         log(if (account == null) "未找到设备身份，首次连接会注册一个新的 WARP 账号" else "已载入本机 WARP 身份")
@@ -207,9 +217,73 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun backoff(attempt: Int): Long = (attempt * 400L).coerceAtMost(2_000L)
 
-    /** Fastest first: the selected endpoint on the default port, then widen. */
+    /** Fastest first: the selected endpoint on the pinned port, then widen. */
     internal fun planPaths(selectedHost: String): List<Pair<String, Int>> =
-        Paths.plan(selectedHost, store.lastPath())
+        Paths.plan(selectedHost, store.lastPath(), ports = orderedPorts())
+
+    /** The pinned port, then the rest of the WARP set in their usual order. */
+    internal fun orderedPorts(): List<Int> {
+        val pinned = _state.value.port
+        return listOf(pinned) + Endpoints.ports.filter { it != pinned }
+    }
+
+    fun setPort(port: Int) {
+        if (port !in 1..65535) {
+            log("端口要在 1–65535 之间", warn = true)
+            return
+        }
+        store.setPort(port)
+        _state.update { it.copy(port = port) }
+        log("端口固定为 $port")
+    }
+
+    fun setEndpointRaw(input: String): Boolean {
+        val parsed = Endpoints.parseHostPort(input)
+        if (parsed == null) {
+            log("接入点格式不对，例：162.159.192.1:2408", warn = true)
+            return false
+        }
+        val (host, port) = parsed
+        store.setEndpoint(host)
+        store.setPort(port)
+        _state.update { it.copy(endpointHost = host, port = port) }
+        log("接入点改为 $host:$port")
+        return true
+    }
+
+    /**
+     * Times a TCP connect to every endpoint on the pinned port and switches to
+     * the fastest one. Runs in parallel: six serial 1.5 s timeouts would look
+     * like a hang, six concurrent ones finish in about one timeout.
+     */
+    fun probe() {
+        if (_state.value.probing) return
+        _state.update { it.copy(probing = true) }
+        viewModelScope.launch {
+            val port = _state.value.port
+            val hosts = Endpoints.all.map { it.host }.distinct()
+            val measured: Map<String, Long?> = coroutineScope {
+                hosts.map { host ->
+                    async(Dispatchers.IO) { host to Probe.measure(host, port) }
+                }.awaitAll().toMap()
+            }
+            val ranked = Probe.rank(measured, hosts)
+            val best = ranked.firstOrNull { measured[it] != null }
+            _state.update {
+                it.copy(
+                    probing = false,
+                    latency = measured,
+                    endpointHost = best ?: it.endpointHost,
+                )
+            }
+            if (best != null) {
+                store.setEndpoint(best)
+                log("测速完成，${best} 最快（${Probe.label(measured[best])}），已切换")
+            } else {
+                log("测速没有可用的接入点，当前网络可能整体不通", warn = true)
+            }
+        }
+    }
 
     private suspend fun registerIdentity(): WarpAccount? = try {
         val host = _state.value.endpointHost
@@ -269,6 +343,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                     identities = 0,
                     progress = null,
                     connectedPath = null,
+                    latency = emptyMap(),
                 )
             }
             log("已清除本地身份，下次连接会注册新设备")
