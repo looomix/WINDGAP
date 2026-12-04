@@ -157,6 +157,7 @@ fun WindgapApp(state: UiState, vm: WindgapViewModel) {
                     onTheme = vm::setTheme,
                     onReRegister = vm::reRegister,
                     onClearLogs = vm::clearLogs,
+                    onImport = vm::importConfig,
                 )
             }
         }

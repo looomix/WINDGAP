@@ -80,7 +80,7 @@ fun HomeScreen(
                 Text(
                     text = when (state.phase) {
                         Phase.UP -> Endpoints.clock(elapsed)
-                        Phase.CONNECTING -> "正在与 WARP 交换密钥"
+                        Phase.CONNECTING -> state.progress ?: "正在与 WARP 交换密钥"
                         Phase.ERROR -> state.error ?: "未知错误"
                         Phase.DOWN -> "点左侧键或下方按钮接入"
                     },
@@ -126,7 +126,11 @@ fun HomeScreen(
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 KeyValue("位置", state.exitCountry ?: "—", Modifier.weight(1f))
-                KeyValue("隧道", "WireGuard · 2408", Modifier.weight(1.4f))
+                KeyValue(
+                    "隧道",
+                    state.connectedPath?.let { "WireGuard · $it" } ?: "WireGuard",
+                    Modifier.weight(1.4f),
+                )
             }
         }
 
