@@ -30,10 +30,11 @@ Android 版在 [android/](android/README.md)：Kotlin + Compose，走官方 Wire
 
 ## 自动构建
 
-仓库带两套 GitHub Actions：
+仓库带三套 GitHub Actions：
 
 - `.github/workflows/ci.yml`：每次推送 `main` 或提交 PR，在 Windows runner 上跑 `go test ./...`、`go vet`、`go build`。
 - `.github/workflows/release.yml`：推送 `v*` 标签（或手动触发并填版本号）时，下载 mihomo 内核与 Geo 数据库、打包 `WINDGAP.x.y.z.zip`、生成 `SHA256SUMS.txt`，并直接发布到 Releases。
+- `.github/workflows/android.yml`：`android/` 有改动时在 ubuntu runner 上构建 debug APK，产物与 SHA256 作为 artifact 上传，可在 Actions 页面直接下载。
 
 发版就是打一个标签：
 
