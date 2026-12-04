@@ -39,7 +39,7 @@ import com.looomix.windgap.Phase
 import com.looomix.windgap.UiState
 import com.looomix.windgap.WindgapViewModel
 
-private val TABS = listOf("首页", "日志", "设置")
+private val TABS = listOf("首页", "模式", "设置", "日志")
 
 /**
  * Shell: brand bar, underline tabs, one screen below. The VPN consent round trip
@@ -66,6 +66,10 @@ fun WindgapApp(state: UiState, vm: WindgapViewModel) {
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { pendingConnect = true }
+
+    // The user may have asked for a connection on launch; consent is checked
+    // inside the view model so a stale grant does not pop a dialog silently.
+    LaunchedEffect(Unit) { vm.maybeAutoConnect() }
 
     LaunchedEffect(pendingConnect) {
         if (!pendingConnect) return@LaunchedEffect
@@ -145,24 +149,33 @@ fun WindgapApp(state: UiState, vm: WindgapViewModel) {
 
         Box(Modifier.fillMaxSize()) {
             when (tab) {
-                0 -> HomeScreen(
+                0 -> HomeScreen(state = state, onToggle = toggle)
+                1 -> ModeScreen(
                     state = state,
-                    onToggle = toggle,
-                    onPickEndpoint = vm::setEndpoint,
+                    onPick = vm::setEndpoint,
+                    onProbe = vm::probe,
+                    onEngine = vm::setEngine,
+                    onKernelMode = vm::setKernelMode,
+                    onFavorite = vm::toggleFavorite,
                 )
-                1 -> LogsScreen(state = state, onClear = vm::clearLogs)
-                else -> SettingsScreen(
+                2 -> SettingsScreen(
                     state = state,
-                    onEndpoint = vm::setEndpoint,
                     onTheme = vm::setTheme,
                     onReRegister = vm::reRegister,
                     onClearLogs = vm::clearLogs,
                     onImport = vm::importConfig,
                     onProbe = vm::probe,
                     onManual = vm::setEndpointRaw,
-                    onEngine = vm::setEngine,
                     onKernelMode = vm::setKernelMode,
+                    onProxyPort = vm::setProxyPort,
+                    onAllowLan = vm::setAllowLan,
+                    onIpv6 = vm::setIpv6,
+                    onDirectDomains = vm::setDirectDomains,
+                    onProxyDomains = vm::setProxyDomains,
+                    onAutoBoot = vm::setAutoBoot,
+                    onAutoConnect = vm::setAutoConnect,
                 )
+                else -> LogsScreen(state = state, onClear = vm::clearLogs)
             }
         }
     }

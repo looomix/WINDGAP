@@ -5,13 +5,16 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.VpnService
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.looomix.windgap.core.AccountStore
 import com.looomix.windgap.core.ConfigImport
-import com.looomix.windgap.core.Endpoints
 import com.looomix.windgap.core.Engine
+import com.looomix.windgap.core.Endpoints
+import com.looomix.windgap.core.ExitInfo
 import com.looomix.windgap.core.KernelBackend
+import com.looomix.windgap.core.KernelConfig
 import com.looomix.windgap.core.KernelMode
 import com.looomix.windgap.core.Paths
 import com.looomix.windgap.core.Probe
@@ -21,10 +24,10 @@ import com.looomix.windgap.core.WarpAccount
 import com.looomix.windgap.core.WarpRegistrar
 import com.wireguard.android.backend.Tunnel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,15 +58,26 @@ enum class Phase { DOWN, CONNECTING, UP, ERROR }
 
 data class LogLine(val at: String, val text: String, val warn: Boolean = false)
 
+/** One row of the transport list on the home page. */
+data class Transport(val name: String, val available: Boolean, val note: String)
+
 data class UiState(
     val phase: Phase = Phase.DOWN,
     val account: WarpAccount? = null,
     val endpointHost: String = Endpoints.automatic.host,
     val exitIp: String? = null,
     val exitCountry: String? = null,
+    /** Round trip through the tunnel, measured by the engine's own probe. */
+    val latencyMs: Long? = null,
     val startedAt: Long? = null,
     val rxBytes: Long = 0,
     val txBytes: Long = 0,
+    /** Bytes per second, sampled once a second while connected. */
+    val rxRate: Float = 0f,
+    val txRate: Float = 0f,
+    val rxSeries: List<Float> = emptyList(),
+    val txSeries: List<Float> = emptyList(),
+    val peakRate: Float = 0f,
     val logs: List<LogLine> = emptyList(),
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val busy: Boolean = false,
@@ -83,6 +97,16 @@ data class UiState(
     val kernelMode: KernelMode = KernelMode.GLOBAL,
     /** Name of the engine currently carrying (or attempting) the tunnel. */
     val engineName: String = "",
+    val transport: String = "WireGuard",
+    /** Core settings; only the kernel engine reads them. */
+    val proxyPort: Int = 7890,
+    val allowLan: Boolean = false,
+    val ipv6: Boolean = false,
+    val directDomains: String = "",
+    val proxyDomains: String = "",
+    val autoBoot: Boolean = false,
+    val autoConnect: Boolean = false,
+    val favorites: Set<String> = emptySet(),
 )
 
 /**
@@ -120,6 +144,10 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     /** The physical network the current session was built on. */
     private var sessionNetwork: Network? = null
 
+    /** Last counter reading, so the ticker can turn totals into a rate. */
+    private var lastStats: Pair<Long, Long>? = null
+    private var lastStatsAt: Long = 0
+
     /**
      * A phone changes networks constantly. Rebuilding the tunnel on the new one
      * is cheaper than letting the user discover that Wi-Fi to cellular killed a
@@ -141,6 +169,11 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { runConnect(keepSession = true) }
         }
 
+        override fun onLost(network: Network) {
+            if (isVpn(network)) return
+            if (sessionNetwork == network) sessionNetwork = null
+        }
+
         private fun isVpn(network: Network): Boolean =
             connectivity?.getNetworkCapabilities(network)
                 ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ?: false
@@ -157,6 +190,14 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                 port = store.port() ?: 2408,
                 engine = store.engine(),
                 kernelMode = store.kernelMode(),
+                proxyPort = store.proxyPort(),
+                allowLan = store.allowLan(),
+                ipv6 = store.ipv6(),
+                directDomains = store.directDomains(),
+                proxyDomains = store.proxyDomains(),
+                autoBoot = store.autoBoot(),
+                autoConnect = store.autoConnect(),
+                favorites = store.favorites(),
             )
         }
         log(if (account == null) "未找到设备身份，首次连接会注册一个新的 WARP 账号" else "已载入本机 WARP 身份")
@@ -169,7 +210,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.busy || _state.value.phase == Phase.UP) return
         activeEngine = _state.value.engine
         backend = if (activeEngine == Engine.KERNEL) kernel else warp
-        _state.update { it.copy(engineName = backend.engineName) }
+        _state.update { it.copy(engineName = backend.engineName, transport = backend.transport) }
         attemptJob = viewModelScope.launch { runConnect() }
     }
 
@@ -185,9 +226,28 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Connects on launch when the user asked for it and consent is still on
+     * file. VpnService.prepare() returning null means the grant is valid; a
+     * non-null intent needs the activity, which only the UI can show.
+     */
+    fun maybeAutoConnect() {
+        if (!store.autoConnect()) return
+        if (_state.value.phase != Phase.DOWN || _state.value.busy) return
+        viewModelScope.launch {
+            val needs = runCatching { VpnService.prepare(getApplication()) }.getOrNull()
+            if (needs == null) {
+                log("已在设置中开启「启动后自动连接」")
+                connect()
+            } else {
+                log("自动连接已跳过：VPN 授权需要重新确认", warn = true)
+            }
+        }
+    }
+
+    /**
      * Walks candidate paths: for each port, every endpoint, one handshake probe
      * each. `setState` succeeding only proves the interface came up, so a probe
-     * waits for a real handshake before declaring the path good.
+     * waits for traffic to come back before declaring the path good.
      */
     private suspend fun runConnect(keepSession: Boolean = false) {
         val started = if (keepSession) _state.value.startedAt else null
@@ -199,8 +259,9 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         var account: WarpAccount = _state.value.account ?: registerIdentity() ?: return
 
         val allPaths = planPaths(_state.value.endpointHost)
-        // The kernel owns port fallback inside mihomo; restarting it once per
-        // port would tear the interface down ten times for nothing.
+        // The kernel tries every port inside one config (one outbound each, a
+        // url-test group picks the live one). Restarting the core per port would
+        // tear the interface down four times for nothing.
         val paths = if (activeEngine == Engine.KERNEL) allPaths.take(1) else allPaths
         val waitMillis = if (activeEngine == Engine.KERNEL) KERNEL_READY_WAIT else WARP_READY_WAIT
         var switchedIdentity = false
@@ -223,13 +284,16 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
 
             if (awaitHandshake(waitMillis)) {
                 store.setLastPath(host, port)
-                log("握手成功 · $host:$port")
-                _state.update { it.copy(connectedPath = "$host:$port") }
+                log("出口已确认 · $host:$port")
+                _state.update {
+                    it.copy(connectedPath = "$host:$port", latencyMs = backend.latencyMs())
+                }
                 markUp(started)
                 return
             }
 
-            log("$host:$port 没有握手回应", warn = true)
+            val reason = backend.failureReason()
+            log(reason ?: "$host:$port 没有回应", warn = true)
             runCatching { withContext(Dispatchers.IO) { backend.down() } }
             delay(backoff(attempt))
 
@@ -246,8 +310,11 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val message = backend.failureReason()
-            ?: if (activeEngine == Engine.KERNEL) "内核没有应答，检查 VPN 授权后重试"
-            else "端口与接入点都试过了，未建立隧道"
+            ?: if (activeEngine == Engine.KERNEL) {
+                "内核已启动，但没有一条线路完成握手：当前网络可能封了 WARP 的 UDP 端口"
+            } else {
+                "端口与接入点都试过了，未建立隧道"
+            }
         _state.update { it.copy(phase = Phase.ERROR, busy = false, progress = null, error = message) }
         log(message, warn = true)
     }
@@ -255,19 +322,19 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Polls until the engine proves it carries traffic. Six seconds is well past
      * one WARP round trip; the kernel gets longer because its first start also
-     * parses a config and spins up listeners, and a premature "down" there
-     * restarts the whole interface.
+     * parses a config and spins up listeners, and its probe even performs a
+     * handshake before answering.
      */
     private suspend fun awaitHandshake(waitMillis: Long): Boolean {
         val rounds = (waitMillis / 400).toInt()
         repeat(rounds) {
             delay(400)
-            // ready() may hit the core's loopback controller, so it must not run
+            // ready() hits the core's loopback controller, so it must not run
             // on the main dispatcher.
             val alive = withContext(Dispatchers.IO) { backend.ready() }
             if (alive) return true
-            // A hard failure (no consent, config refused) never becomes ready;
-            // waiting out the budget would only delay the explanation.
+            // A hard failure (no consent, config refused, core crashed) never
+            // becomes ready; waiting out the budget would only delay the reason.
             if (backend.failureReason() != null) return false
         }
         return false
@@ -275,7 +342,8 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val WARP_READY_WAIT = 6_000L
-        const val KERNEL_READY_WAIT = 20_000L
+        const val KERNEL_READY_WAIT = 25_000L
+        const val SERIES_POINTS = 60
     }
 
     private fun backoff(attempt: Int): Long = (attempt * 400L).coerceAtMost(2_000L)
@@ -309,6 +377,58 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     fun setKernelMode(value: KernelMode) {
         store.setKernelMode(value)
         _state.update { it.copy(kernelMode = value) }
+        log("分流预设改为「${value.label}」，下次连接生效")
+    }
+
+    fun setProxyPort(port: Int) {
+        if (port !in 1024..65535) {
+            log("代理端口要在 1024–65535 之间", warn = true)
+            return
+        }
+        store.setProxyPort(port)
+        _state.update { it.copy(proxyPort = port) }
+        log("本地代理端口改为 $port，下次连接生效")
+    }
+
+    fun setAllowLan(value: Boolean) {
+        store.setAllowLan(value)
+        _state.update { it.copy(allowLan = value) }
+        log(if (value) "已允许局域网共享代理（${_state.value.proxyPort}）" else "已关闭局域网共享")
+    }
+
+    fun setIpv6(value: Boolean) {
+        store.setIpv6(value)
+        _state.update { it.copy(ipv6 = value) }
+        log(if (value) "IPv6 双栈已开启，下次连接生效" else "已改为仅 IPv4，下次连接生效")
+    }
+
+    fun setDirectDomains(raw: String) {
+        store.setDirectDomains(raw)
+        _state.update { it.copy(directDomains = raw) }
+        log("直连域名：${KernelConfig.parseDomains(raw).size} 条")
+    }
+
+    fun setProxyDomains(raw: String) {
+        store.setProxyDomains(raw)
+        _state.update { it.copy(proxyDomains = raw) }
+        log("代理域名：${KernelConfig.parseDomains(raw).size} 条")
+    }
+
+    fun setAutoBoot(value: Boolean) {
+        store.setAutoBoot(value)
+        _state.update { it.copy(autoBoot = value) }
+        log(if (value) "开机自动连接已开启（需已授权 VPN）" else "开机自动连接已关闭")
+    }
+
+    fun setAutoConnect(value: Boolean) {
+        store.setAutoConnect(value)
+        _state.update { it.copy(autoConnect = value) }
+        log(if (value) "启动后自动连接已开启" else "启动后自动连接已关闭")
+    }
+
+    fun toggleFavorite(host: String) {
+        val next = store.toggleFavorite(host)
+        _state.update { it.copy(favorites = next) }
     }
 
     fun setPort(port: Int) {
@@ -421,9 +541,15 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                     busy = false,
                     exitIp = null,
                     exitCountry = null,
+                    latencyMs = null,
                     startedAt = null,
                     rxBytes = 0,
                     txBytes = 0,
+                    rxRate = 0f,
+                    txRate = 0f,
+                    rxSeries = emptyList(),
+                    txSeries = emptyList(),
+                    peakRate = 0f,
                     identities = 0,
                     progress = null,
                     connectedPath = null,
@@ -460,6 +586,8 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun markUp(startedAt: Long? = null) {
+        lastStats = null
+        lastStatsAt = 0
         _state.update {
             it.copy(
                 phase = Phase.UP,
@@ -479,6 +607,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         ticker = null
         exitJob?.cancel()
         exitJob = null
+        lastStats = null
         _state.update {
             it.copy(
                 phase = Phase.DOWN,
@@ -486,56 +615,107 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                 startedAt = null,
                 exitIp = null,
                 exitCountry = null,
+                latencyMs = null,
                 progress = null,
                 connectedPath = null,
+                rxRate = 0f,
+                txRate = 0f,
+                rxSeries = emptyList(),
+                txSeries = emptyList(),
+                peakRate = 0f,
             )
         }
         log(note)
     }
 
+    /**
+     * Counters arrive as totals, so the chart is built from the delta between
+     * two reads. Anything longer than four seconds apart is treated as a gap and
+     * contributes zero, rather than a spike made of an idle period.
+     */
     private fun startTicker() {
         ticker?.cancel()
         ticker = viewModelScope.launch {
             while (true) {
+                val now = System.currentTimeMillis()
                 val stats = withContext(Dispatchers.IO) { backend.statistics() }
                 if (stats != null) {
-                    _state.update { it.copy(rxBytes = stats.first, txBytes = stats.second) }
+                    val previous = lastStats
+                    val elapsed = (now - lastStatsAt).coerceAtLeast(1)
+                    val rxRate = if (previous == null || elapsed > 4_000) {
+                        0f
+                    } else {
+                        ((stats.first - previous.first).coerceAtLeast(0) * 1000f / elapsed)
+                    }
+                    val txRate = if (previous == null || elapsed > 4_000) {
+                        0f
+                    } else {
+                        ((stats.second - previous.second).coerceAtLeast(0) * 1000f / elapsed)
+                    }
+                    lastStats = stats
+                    lastStatsAt = now
+                    _state.update { s ->
+                        s.copy(
+                            rxBytes = stats.first,
+                            txBytes = stats.second,
+                            rxRate = rxRate,
+                            txRate = txRate,
+                            rxSeries = (s.rxSeries + rxRate).takeLast(SERIES_POINTS),
+                            txSeries = (s.txSeries + txRate).takeLast(SERIES_POINTS),
+                            peakRate = maxOf(s.peakRate, rxRate, txRate),
+                        )
+                    }
                 }
                 delay(1_000)
             }
         }
     }
 
-    /** The exit address is whatever cdn-cgi/trace answers once traffic is tunnelled. */
+    /**
+     * The exit address is whatever cdn-cgi/trace answers once traffic is
+     * tunnelled. In kernel mode the backend asks through its own proxy port; in
+     * direct mode this request already leaves through the WireGuard interface.
+     * Three tries, because the first request often races the DNS cache flush.
+     */
     private fun fetchExit() {
         exitJob?.cancel()
         exitJob = viewModelScope.launch {
-            delay(1_200)
-            val info = withContext(Dispatchers.IO) { fetchTrace() }
-            if (info != null) {
-                _state.update { it.copy(exitIp = info.first, exitCountry = info.second) }
-                log("出口 ${info.first ?: "?"} · ${info.second ?: "?"}")
-            } else {
-                log("出口信息暂时取不到（网络或 DNS 受限）", warn = true)
+            repeat(3) { round ->
+                delay(if (round == 0) 900 else 1_500)
+                val info = withContext(Dispatchers.IO) {
+                    backend.exitInfo() ?: fetchTrace()
+                }
+                if (info != null) {
+                    _state.update {
+                        it.copy(exitIp = info.ip, exitCountry = info.country, latencyMs = backend.latencyMs() ?: it.latencyMs)
+                    }
+                    log("出口 ${info.ip} · ${info.country ?: "?"}")
+                    return@launch
+                }
             }
+            log("出口信息暂时取不到（网络或 DNS 受限）", warn = true)
         }
     }
 
-    private fun fetchTrace(): Pair<String?, String?>? = runCatching {
+    private fun fetchTrace(): ExitInfo? = runCatching {
         val conn = (URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection()
                 as HttpURLConnection).apply {
             connectTimeout = 8_000
             readTimeout = 8_000
         }
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
+        val body = try {
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
         val map = body.lineSequence()
             .mapNotNull { line ->
                 val i = line.indexOf('=')
                 if (i <= 0) null else line.substring(0, i) to line.substring(i + 1)
             }
             .toMap()
-        map["ip"] to map["loc"]
+        val ip = map["ip"] ?: return null
+        ExitInfo(ip, map["loc"])
     }.getOrNull()
 
     // ------------------------------------------------------------------ logs

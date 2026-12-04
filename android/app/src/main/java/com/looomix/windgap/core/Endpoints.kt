@@ -34,13 +34,6 @@ object Endpoints {
     fun byHost(host: String?): Endpoint =
         all.firstOrNull { it.host == host } ?: automatic
 
-    /** Any host the user typed, including ones that are not in [all]. */
-    fun mustFind(host: String?): Endpoint? {
-        val clean = host?.trim().orEmpty()
-        if (clean.isEmpty()) return null
-        return all.firstOrNull { it.host == clean } ?: Endpoint(clean, clean)
-    }
-
     /**
      * Accepts "1.2.3.4", "1.2.3.4:500", "[2606:4700::1]:2408" and
      * "engage.cloudflareclient.com:2408". Port defaults to 2408, and anything
@@ -95,6 +88,13 @@ object Endpoints {
         } else {
             String.format(Locale.US, "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
         }
+    }
+
+    /** Bytes-per-second for the live chart, same units as [bytes]. */
+    fun rate(v: Float): String {
+        val n = v.toLong()
+        if (n < 1024) return "$n B/s"
+        return bytes(n) + "/s"
     }
 
     fun bytes(v: Long): String {

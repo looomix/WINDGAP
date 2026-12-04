@@ -10,8 +10,12 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.looomix.windgap.core.AccountStore
+import com.looomix.windgap.core.CoreSnapshot
+import com.looomix.windgap.core.CoreState
 import com.looomix.windgap.core.KernelConfig
+import com.looomix.windgap.core.KernelOptions
 import wgbridge.Wgbridge
+import java.io.File
 
 /**
  * Runs the mihomo core on a TUN descriptor this service owns.
@@ -20,6 +24,11 @@ import wgbridge.Wgbridge
  * VpnService may call [Builder.establish], and the descriptor is tied to the
  * service's lifetime. mihomo then takes it over through
  * `tun.file-descriptor` and owns the packet stack from that moment on.
+ *
+ * This service runs in its own process (see the manifest). The core is a Go
+ * runtime: a config it refuses, or a panic inside the packet stack, ends the
+ * process rather than returning an error. In the UI process that is a crash the
+ * user sees; in `:core` it is a dead tunnel the activity can report and retry.
  *
  * The app's own package is disallowed from the tunnel. The core's upstream
  * sockets live in this process, and a captured upstream would be routed back
@@ -30,15 +39,36 @@ class KernelVpnService : VpnService() {
     private var descriptor: ParcelFileDescriptor? = null
     private val store by lazy { AccountStore(this) }
 
+    /**
+     * True only when *this* process called Wgbridge.start(). Calling stop() on a
+     * runtime that was never initialised in this process is exactly the kind of
+     * Go-side nil dereference that cannot be caught from Kotlin.
+     */
+    private var started = false
+
+    override fun onCreate() {
+        super.onCreate()
+        // A fresh process means any previously published "running" belongs to a
+        // process that is gone; publishing it again would make the UI wait on a
+        // tunnel nobody owns.
+        if (CoreState.read(this).running) {
+            CoreState.write(this, CoreSnapshot(running = false, error = "内核进程被系统回收"))
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISCONNECT -> {
-                stopEngine()
+                stopEngine(null)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_CONNECT -> {
-                if (!running) startEngine(intent)
+                // A second connect while one is running means the settings
+                // changed; the old interface has to go before a new one can own
+                // the single VPN slot.
+                if (CoreState.read(this).running) stopEngine(null)
+                startEngine(intent)
             }
             // A sticky restart arrives with a null intent and has no session
             // left to restore: the descriptor died with the old process.
@@ -51,63 +81,93 @@ class KernelVpnService : VpnService() {
     }
 
     private fun startEngine(intent: Intent) {
-        val account = store.load()
-        if (account == null) {
-            lastError = "尚未注册设备，无法启动内核"
-            stopSelf()
-            return
-        }
-        val host = intent.getStringExtra(EXTRA_HOST) ?: account.endpointHost
-        val port = intent.getIntExtra(EXTRA_PORT, 2408)
-        // The preset lives in the store next to the identity: the service may
-        // outlive the activity that started it, and an intent extra would then
-        // be the only copy of a user choice.
-        val mode = store.kernelMode()
-
         startForeground(NOTIFICATION_ID, notification())
-        val builder = Builder()
-            .setSession("WINDGAP 内核")
-            .setMtu(1500)
-            .addAddress("172.19.0.1", 30)
-            .addRoute("0.0.0.0", 0)
-            .addDnsServer("1.1.1.1")
-            .addDnsServer("1.0.0.1")
+        try {
+            val account = store.load()
+            if (account == null) {
+                stopEngine("尚未注册设备，无法启动内核")
+                stopSelf()
+                return
+            }
+            val host = intent.getStringExtra(EXTRA_HOST) ?: account.endpointHost
+            val options = KernelOptions(
+                proxyPort = store.proxyPort(),
+                allowLan = store.allowLan(),
+                ipv6 = store.ipv6(),
+                mode = store.kernelMode(),
+                directDomains = KernelConfig.parseDomains(store.directDomains()),
+                proxyDomains = KernelConfig.parseDomains(store.proxyDomains()),
+            )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-            runCatching { builder.addDisallowedApplication(packageName) }
-        }
+            val builder = Builder()
+                .setSession("WINDGAP")
+                .setMtu(options.mtu)
+                .addAddress("172.19.0.1", 30)
+                // Two halves of the v4 space instead of 0/0: this keeps the
+                // LAN out of the tunnel, so a printer or a NAS stays reachable
+                // even before any routing rule runs.
+                .addRoute("0.0.0.0", 1)
+                .addRoute("128.0.0.0", 1)
+                .addDnsServer("1.1.1.1")
+                .addDnsServer("1.0.0.1")
 
-        val fd = runCatching { builder.establish() }.getOrNull()
-        if (fd == null) {
-            lastError = "系统没有授予 VPN 接口"
+            if (options.ipv6) {
+                val v6 = account.addressV6.substringBefore('/')
+                if (v6.isNotBlank()) {
+                    runCatching { builder.addAddress(v6, 128) }
+                    runCatching { builder.addRoute("::", 1) }
+                    runCatching { builder.addRoute("8000::", 1) }
+                    runCatching { builder.addDnsServer("2606:4700:4700::1111") }
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                runCatching { builder.addDisallowedApplication(packageName) }
+            }
+
+            val fd = builder.establish()
+            if (fd == null) {
+                stopEngine("系统没有授予 VPN 接口")
+                stopSelf()
+                return
+            }
+            descriptor = fd
+
+            val config = try {
+                KernelConfig.build(account, host, fd.fd, options)
+            } catch (t: Throwable) {
+                stopEngine("配置生成失败：${t.message ?: t.javaClass.simpleName}")
+                stopSelf()
+                return
+            }
+            // Written next to the identity so the UI process can find the mixed
+            // port for its own exit probe without duplicating the setting.
+            runCatching {
+                File(filesDir, "core-config.yaml").writeText(config)
+            }
+
+            try {
+                Wgbridge.start(config.toByteArray())
+                started = true
+            } catch (t: Throwable) {
+                stopEngine("内核启动失败：${humanize(t)}")
+                stopSelf()
+                return
+            }
+            CoreState.write(this, CoreSnapshot(running = true, pid = android.os.Process.myPid(), since = System.currentTimeMillis()))
+        } catch (t: Throwable) {
+            stopEngine("内核异常：${humanize(t)}")
             stopSelf()
-            return
         }
-        descriptor = fd
-
-        val config = runCatching {
-            KernelConfig.build(account, host, port, fd.fd, mode)
-        }.getOrElse {
-            lastError = "配置生成失败：${it.message}"
-            closeDescriptor()
-            stopSelf()
-            return
-        }
-
-        val started = runCatching { Wgbridge.start(config.toByteArray()) }
-        if (started.isFailure) {
-            lastError = "内核启动失败：${humanize(started.exceptionOrNull())}"
-            closeDescriptor()
-            stopSelf()
-            return
-        }
-        lastError = null
-        running = true
     }
 
-    private fun stopEngine() {
-        if (running) runCatching { Wgbridge.stop() }
-        running = false
+    private fun stopEngine(reason: String?) {
+        runCatching { if (started) Wgbridge.stop() }
+        started = false
+        CoreState.write(
+            this,
+            CoreSnapshot(running = false, error = reason, since = System.currentTimeMillis()),
+        )
         closeDescriptor()
     }
 
@@ -117,13 +177,12 @@ class KernelVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        lastError = "VPN 授权被系统收回"
-        stopEngine()
+        stopEngine("VPN 授权被系统收回")
         stopSelf()
     }
 
     override fun onDestroy() {
-        stopEngine()
+        stopEngine(CoreState.read(this).error)
         super.onDestroy()
     }
 
@@ -162,17 +221,8 @@ class KernelVpnService : VpnService() {
         const val ACTION_CONNECT = "com.looomix.windgap.KERNEL_CONNECT"
         const val ACTION_DISCONNECT = "com.looomix.windgap.KERNEL_DISCONNECT"
         const val EXTRA_HOST = "host"
-        const val EXTRA_PORT = "port"
 
         private const val CHANNEL = "windgap-kernel"
         private const val NOTIFICATION_ID = 41
-
-        /** Read by [com.looomix.windgap.core.KernelBackend]; same process. */
-        @Volatile
-        var running: Boolean = false
-            private set
-
-        @Volatile
-        var lastError: String? = null
     }
 }

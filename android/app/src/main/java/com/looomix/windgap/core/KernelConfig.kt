@@ -2,12 +2,13 @@ package com.looomix.windgap.core
 
 /**
  * What the mihomo core does with the traffic it captures. The desktop build
- * exposes the same two presets in its routing page; keeping the names identical
+ * exposes the same three presets in its routing page; keeping the names identical
  * means the two clients describe themselves the same way.
  */
 enum class KernelMode(val stored: String, val label: String) {
     GLOBAL("global", "全局"),
-    CN_DIRECT("cn-direct", "绕过大陆");
+    CN_DIRECT("cn-direct", "绕过大陆"),
+    CUSTOM("custom", "自定义");
 
     companion object {
         fun of(stored: String?): KernelMode =
@@ -15,47 +16,68 @@ enum class KernelMode(val stored: String, val label: String) {
     }
 }
 
+/** Everything the settings page can change about the core's behaviour. */
+data class KernelOptions(
+    /** Local mixed HTTP/SOCKS port, LAN-reachable only when [allowLan] is on. */
+    val proxyPort: Int = 7890,
+    val allowLan: Boolean = false,
+    /** Dual-stack TUN. Off by default: many CN carriers drop v6 for WARP. */
+    val ipv6: Boolean = false,
+    val mode: KernelMode = KernelMode.GLOBAL,
+    val directDomains: List<String> = emptyList(),
+    val proxyDomains: List<String> = emptyList(),
+    /** Ports the core may try, one outbound each. */
+    val ports: List<Int> = Endpoints.ports,
+    val mtu: Int = 1500,
+)
+
 /**
  * Generates the mihomo config the Android build hands to the in-process core.
  *
  * The desktop build writes a similar file and launches mihomo as a sidecar;
  * Android cannot exec a binary from app storage, so the same core is compiled in
  * through gomobile and driven from a VpnService-owned TUN descriptor. The TUN
- * section is the only part that differs: `file-descriptor` replaces
- * `auto-route`, because the descriptor is created by [android.net.VpnService]
- * and handed over rather than opened by mihomo itself.
+ * section is the only part that differs: `file-descriptor` replaces `auto-route`,
+ * because the descriptor is created by [android.net.VpnService] and handed over
+ * rather than opened by mihomo itself.
+ *
+ * Port fallback happens *inside* the core. One outbound per WARP port plus a
+ * url-test group means mihomo performs the handshake that decides which port
+ * works, at the moment traffic starts — instead of the client tearing the whole
+ * interface down and rebuilding it once per port, which is what made the connect
+ * key jump on a network that filters UDP/2408.
  */
 object KernelConfig {
 
-    /** Ports the core listens on inside the VPN. Local-only, never exposed. */
+    /** Default mixed port; the settings page may move it. */
     const val SOCKS_PORT = 7890
     const val CONTROLLER_PORT = 9090
+
+    private const val HEALTH_URL = "http://cp.cloudflare.com/generate_204"
 
     fun build(
         account: WarpAccount,
         host: String,
-        port: Int,
         fd: Int,
-        mode: KernelMode = KernelMode.GLOBAL,
-        mtu: Int = 1500,
+        options: KernelOptions = KernelOptions(),
     ): String {
         require(fd > 0) { "TUN descriptor must be open before the core starts" }
-        require(port in 1..65535) { "port out of range: $port" }
+        require(options.proxyPort in 1..65535) { "port out of range: ${options.proxyPort}" }
 
+        val ports = options.ports.filter { it in 1..65535 }.distinct().ifEmpty { listOf(2408) }
         val v4 = account.addressV4.substringBefore('/').ifBlank { "172.16.0.2" }
         val v6 = account.addressV6.substringBefore('/').ifBlank { null }
 
         return buildString {
-            appendLine("mixed-port: $SOCKS_PORT")
-            appendLine("allow-lan: false")
-            appendLine("bind-address: 127.0.0.1")
+            appendLine("mixed-port: ${options.proxyPort}")
+            appendLine("allow-lan: ${options.allowLan}")
+            appendLine("bind-address: ${if (options.allowLan) "*" else "127.0.0.1"}")
             appendLine("mode: rule")
             appendLine("log-level: warning")
-            appendLine("ipv6: false")
+            appendLine("ipv6: ${options.ipv6}")
             appendLine("external-controller: 127.0.0.1:$CONTROLLER_PORT")
             appendLine("profile:")
-            appendLine("  store-selected: true")
-            appendLine("  store-fake-ip: true")
+            appendLine("  store-selected: false")
             appendLine()
             appendLine("tun:")
             appendLine("  enable: true")
@@ -64,14 +86,16 @@ object KernelConfig {
             appendLine("  file-descriptor: $fd")
             appendLine("  auto-route: false")
             appendLine("  auto-detect-interface: false")
-            appendLine("  mtu: $mtu")
+            appendLine("  mtu: ${options.mtu}")
             appendLine("  dns-hijack:")
             appendLine("    - any:53")
             appendLine()
             appendLine("dns:")
             appendLine("  enable: true")
-            appendLine("  listen: 0.0.0.0:1053")
-            appendLine("  ipv6: false")
+            // Only reachable from the phone unless LAN sharing was asked for;
+            // an open resolver on a café Wi-Fi is a gift to the network.
+            appendLine("  listen: ${if (options.allowLan) "0.0.0.0" else "127.0.0.1"}:1053")
+            appendLine("  ipv6: ${options.ipv6}")
             appendLine("  enhanced-mode: fake-ip")
             appendLine("  fake-ip-range: 198.18.0.1/16")
             appendLine("  default-nameserver:")
@@ -82,43 +106,75 @@ object KernelConfig {
             appendLine("    - 1.0.0.1")
             appendLine()
             appendLine("proxies:")
-            appendLine("  - name: warp")
-            appendLine("    type: wireguard")
-            append("    server: ").appendLine(host)
-            appendLine("    port: $port")
-            appendLine("    ip: $v4")
-            if (v6 != null) appendLine("    ipv6: $v6")
-            appendLine("    private-key: ${account.privateKey}")
-            appendLine("    public-key: ${account.peerPublicKey}")
-            appendLine("    udp: true")
-            appendLine("    mtu: 1280")
+            ports.forEach { port ->
+                appendLine("  - name: warp-$port")
+                appendLine("    type: wireguard")
+                append("    server: ").appendLine(host)
+                appendLine("    port: $port")
+                appendLine("    ip: $v4")
+                if (options.ipv6 && v6 != null) appendLine("    ipv6: $v6")
+                appendLine("    private-key: ${account.privateKey}")
+                appendLine("    public-key: ${account.peerPublicKey}")
+                appendLine("    udp: true")
+                appendLine("    mtu: 1280")
+                // Endpoint may be typed as a host name; resolve it through the
+                // core's own resolver instead of the system one.
+                appendLine("    remote-dns-resolve: true")
+                appendLine("    dns:")
+                appendLine("      - 1.1.1.1")
+            }
             appendLine()
             appendLine("proxy-groups:")
             appendLine("  - name: PROXY")
-            appendLine("    type: select")
+            appendLine("    type: url-test")
+            appendLine("    url: $HEALTH_URL")
+            appendLine("    interval: 120")
+            appendLine("    timeout: 5000")
+            appendLine("    tolerance: 60")
+            appendLine("    lazy: false")
             appendLine("    proxies:")
-            appendLine("      - warp")
-            appendLine("      - DIRECT")
+            ports.forEach { port -> appendLine("      - warp-$port") }
             appendLine()
             appendLine("rules:")
-            rules(mode).forEach { appendLine("  - $it") }
+            rules(options).forEach { appendLine("  - $it") }
         }
     }
 
     /**
-     * Private ranges and the local controller stay direct in both presets: a
+     * Private ranges and the loopback controller stay direct in every preset: a
      * LAN NAS or a Chromecast that suddenly goes through Cloudflare is the
      * fastest way to make a user uninstall a VPN.
+     *
+     * No GEOIP rule is used. mihomo would fetch the 12 MB geo database at first
+     * start, and on a phone behind the very network this app is meant to fix that
+     * download is the first thing to fail — a routing preset that silently needs
+     * the internet to boot is worse than one that matches on domain suffix.
      */
-    fun rules(mode: KernelMode): List<String> = buildList {
+    fun rules(options: KernelOptions): List<String> = buildList {
         add("IP-CIDR,127.0.0.0/8,DIRECT,no-resolve")
         add("IP-CIDR,10.0.0.0/8,DIRECT,no-resolve")
         add("IP-CIDR,172.16.0.0/12,DIRECT,no-resolve")
         add("IP-CIDR,192.168.0.0/16,DIRECT,no-resolve")
         add("IP-CIDR,100.64.0.0/10,DIRECT,no-resolve")
-        if (mode == KernelMode.CN_DIRECT) {
-            add("GEOIP,CN,DIRECT")
+        add("IP-CIDR,224.0.0.0/4,DIRECT,no-resolve")
+
+        options.directDomains.forEach { add("DOMAIN-SUFFIX,$it,DIRECT") }
+        options.proxyDomains.forEach { add("DOMAIN-SUFFIX,$it,PROXY") }
+
+        when (options.mode) {
+            // Domestic names by suffix; everything else rides the tunnel. The
+            // core has no geo database on this build, so this is the honest
+            // offline approximation and the settings page says so.
+            KernelMode.CN_DIRECT -> add("DOMAIN-SUFFIX,cn,DIRECT")
+            KernelMode.CUSTOM, KernelMode.GLOBAL -> Unit
         }
         add("MATCH,PROXY")
     }
+
+    /** Splits a user-typed list ("a.com, b.com  c.com") into clean suffixes. */
+    fun parseDomains(raw: String): List<String> = raw
+        .split(',', '\n', ' ')
+        .map { it.trim().trimStart('.').lowercase() }
+        .filter { it.isNotEmpty() && it.length <= 253 && !it.contains('/') }
+        .distinct()
 }

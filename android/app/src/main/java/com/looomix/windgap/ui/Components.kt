@@ -306,3 +306,179 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
         modifier = modifier,
     )
 }
+
+/** A square-ish metric tile: label, big value, optional unit. */
+@Composable
+fun StatCard(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    accent: Boolean = false,
+) {
+    val p = LocalPalette.current
+    Column(
+        modifier
+            .clip(CardShape)
+            .background(p.card)
+            .border(1.dp, p.line, CardShape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = p.faint, fontSize = 10.sp)
+        Spacer(Modifier.height(3.dp))
+        Text(
+            value,
+            style = MaterialTheme.typography.titleMedium,
+            color = if (accent) p.accent else p.ink,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Small outlined chip, used for transports and presets. */
+@Composable
+fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    Box(
+        modifier
+            .clip(RoundedCornerShape(3.dp))
+            .background(if (on) p.accentSoft else Color.Transparent)
+            .border(1.dp, if (on) p.accent else p.line, RoundedCornerShape(3.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            fontSize = 11.sp,
+            color = if (on) p.accent else p.faint,
+        )
+    }
+}
+
+/**
+ * The desktop's realtime traffic plot, redrawn for a phone: two series over a
+ * fixed window, no axes text, one baseline. Values are bytes per second.
+ */
+@Composable
+fun TrafficChart(
+    rx: List<Float>,
+    tx: List<Float>,
+    peak: Float,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalPalette.current
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(96.dp),
+    ) {
+        val w = size.width
+        val h = size.height
+        val ceiling = maxOf(peak, 1024f)
+        // Three hairlines, like the desktop grid; the zero line is the strongest.
+        repeat(3) { i ->
+            val y = h * (i + 1) / 4f
+            drawLine(
+                color = p.line.copy(alpha = if (i == 2) 0.9f else 0.4f),
+                start = Offset(0f, y),
+                end = Offset(w, y),
+                strokeWidth = 1f,
+            )
+        }
+
+        fun pathOf(series: List<Float>): Path {
+            val path = Path()
+            if (series.size < 2) return path
+            val step = w / (series.size - 1).coerceAtLeast(1)
+            series.forEachIndexed { i, v ->
+                val x = i * step
+                val y = h - (v / ceiling).coerceIn(0f, 1f) * h * 0.94f
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            return path
+        }
+
+        drawPath(pathOf(tx), p.warn.copy(alpha = 0.75f), style = Stroke(width = 1.4.dp.toPx()))
+        drawPath(pathOf(rx), p.accent, style = Stroke(width = 1.6.dp.toPx()))
+    }
+}
+
+/** Row with a label, a hint and a switch; the switch is drawn to match the cards. */
+@Composable
+fun SwitchRow(
+    label: String,
+    hint: String? = null,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit,
+) {
+    val p = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onChange(!checked) }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) p.ink else p.faint,
+            )
+            if (hint != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = p.faint)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(
+            Modifier
+                .size(width = 40.dp, height = 22.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(if (checked) p.accent else p.chip)
+                .border(1.dp, if (checked) p.accent else p.line, RoundedCornerShape(11.dp)),
+        ) {
+            Box(
+                Modifier
+                    .padding(2.dp)
+                    .align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
+                    .size(16.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (checked) p.onAccent else p.faint),
+            )
+        }
+    }
+}
+
+/** Label + current value + tap target, for settings rows that open a dialog. */
+@Composable
+fun ValueRow(
+    label: String,
+    value: String,
+    hint: String? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val p = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, color = p.ink)
+            if (hint != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = p.faint)
+            }
+        }
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (onClick != null) p.accent else p.dim,
+            maxLines = 1,
+        )
+    }
+}

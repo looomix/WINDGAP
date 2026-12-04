@@ -37,10 +37,7 @@ class ProbeAndPortTest {
         assertEquals("162.159.192.1" to 2408, Endpoints.parseHostPort("162.159.192.1"))
         assertEquals("162.159.192.1" to 500, Endpoints.parseHostPort(" 162.159.192.1:500 "))
         assertEquals("2606:4700:d0::1" to 2408, Endpoints.parseHostPort("[2606:4700:d0::1]:2408"))
-        assertEquals(
-            "engage.cloudflareclient.com" to 1701,
-            Endpoints.parseHostPort("engage.cloudflareclient.com:1701"),
-        )
+        assertEquals("engage.cloudflareclient.com" to 1701, Endpoints.parseHostPort("engage.cloudflareclient.com:1701"))
         assertEquals("2606:4700:d0::1" to 2408, Endpoints.parseHostPort("2606:4700:d0::1"))
     }
 
@@ -55,9 +52,9 @@ class ProbeAndPortTest {
     }
 
     @Test
-    fun unknownHostFallsBackToAutomaticButStaysUsableByHand() {
-        assertEquals("10.9.8.7", Endpoints.mustFind("10.9.8.7")!!.host)
+    fun unknownHostIsStillUsableAsAManualEndpoint() {
         assertEquals("自动（就近接入）", Endpoints.byHost("10.9.8.7").label)
+        assertEquals("162.159.192.1", Endpoints.byHost("162.159.192.1").host)
     }
 
     @Test

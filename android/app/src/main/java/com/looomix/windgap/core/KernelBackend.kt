@@ -6,37 +6,41 @@ import androidx.core.content.ContextCompat
 import com.looomix.windgap.KernelVpnService
 import kotlinx.coroutines.delay
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URL
+import java.net.URLEncoder
 
 /**
  * Drives [KernelVpnService] as a [TunnelBackend].
  *
- * The service owns the descriptor and the core; this class only starts it,
- * waits for the engine to answer, and reads its counters back over the loopback
- * controller. Waiting is explicit because the service handshake is
- * asynchronous: startService returns before VpnService.establish() has a
- * descriptor, and reporting success that early would let the state machine
- * declare a dead engine up.
+ * The service lives in the `:core` process, so nothing here reads its fields.
+ * State comes from [CoreState] (a small file both processes see), and everything
+ * that proves the tunnel works comes from the core's loopback controller, which
+ * is answered by the process that actually owns the packet stack.
  */
 class KernelBackend(context: Context) : TunnelBackend {
 
     private val appContext = context.applicationContext
 
-    override val engineName: String = "mihomo (内置)"
+    @Volatile
+    private var lastLatency: Long? = null
+
+    override val engineName: String = "mihomo 内核"
+
+    override val transport: String = "WireGuard · 多端口"
 
     override suspend fun up(account: WarpAccount, host: String, port: Int) {
         val intent = Intent(appContext, KernelVpnService::class.java).apply {
             action = KernelVpnService.ACTION_CONNECT
             putExtra(KernelVpnService.EXTRA_HOST, host)
-            putExtra(KernelVpnService.EXTRA_PORT, port)
         }
         ContextCompat.startForegroundService(appContext, intent)
     }
 
     override suspend fun down() {
-        // Nothing to stop: starting the service just to tell it to quit would
-        // spin up a foreground notification for a tunnel that never existed.
-        if (!KernelVpnService.running) return
+        val snap = CoreState.read(appContext)
+        if (!snap.running) return
         val intent = Intent(appContext, KernelVpnService::class.java).apply {
             action = KernelVpnService.ACTION_DISCONNECT
         }
@@ -45,7 +49,7 @@ class KernelBackend(context: Context) : TunnelBackend {
         // the flag keeps "disconnected" from being reported while the TUN is
         // still up.
         repeat(20) {
-            if (!KernelVpnService.running) return
+            if (!CoreState.read(appContext).running) return
             delay(100)
         }
     }
@@ -58,16 +62,77 @@ class KernelBackend(context: Context) : TunnelBackend {
         if (up == null || down == null) null else down to up
     }.getOrNull()
 
-    override fun ready(): Boolean =
-        KernelVpnService.running && get("/version") != null
+    /**
+     * A live controller only proves the Go runtime is up. This asks the core to
+     * carry one HTTP request through the selected outbound; the delay that comes
+     * back is the first honest evidence that a WARP handshake completed and
+     * packets are coming back.
+     */
+    override fun ready(): Boolean {
+        val snap = CoreState.read(appContext)
+        if (!snap.running) return false
+        if (snap.error != null) return false
+        if (get("/version") == null) return false
+        val delay = urlTest() ?: return false
+        lastLatency = delay
+        return true
+    }
 
-    override fun failureReason(): String? = KernelVpnService.lastError
+    override fun latencyMs(): Long? = lastLatency
+
+    /**
+     * Asks the core to fetch Cloudflare's trace endpoint through the tunnel. The
+     * app itself is excluded from the TUN (its own upstream sockets must not be
+     * recaptured), so a direct request would report the carrier address — the
+     * exact wrong answer the previous build printed in kernel mode.
+     */
+    override fun exitInfo(): ExitInfo? = runCatching {
+        val port = coreProxyPort()
+        val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
+        val conn = (URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy)
+                as HttpURLConnection).apply {
+            connectTimeout = 6_000
+            readTimeout = 6_000
+        }
+        val body = try {
+            if (conn.responseCode != 200) return null
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+        val map = body.lineSequence()
+            .mapNotNull { line ->
+                val i = line.indexOf('=')
+                if (i <= 0) null else line.substring(0, i) to line.substring(i + 1)
+            }
+            .toMap()
+        val ip = map["ip"] ?: return null
+        ExitInfo(ip, map["loc"])
+    }.getOrNull()
+
+    override fun failureReason(): String? = CoreState.read(appContext).error
+
+    /** The mixed port the core was started with, read from its own config file. */
+    private fun coreProxyPort(): Int = runCatching {
+        val file = java.io.File(appContext.filesDir, "core-config.yaml")
+        if (!file.exists()) return@runCatching KernelConfig.SOCKS_PORT
+        val line = file.readLines().firstOrNull { it.startsWith("mixed-port:") }
+            ?: return@runCatching KernelConfig.SOCKS_PORT
+        line.substringAfter(':').trim().toIntOrNull() ?: KernelConfig.SOCKS_PORT
+    }.getOrDefault(KernelConfig.SOCKS_PORT)
+
+    private fun urlTest(): Long? = runCatching {
+        val target = URLEncoder.encode("http://cp.cloudflare.com/generate_204", "UTF-8")
+        val body = get("/proxies/PROXY/delay?timeout=5000&url=$target") ?: return null
+        Regex("\"delay\":(\\d+)").find(body)?.groupValues?.get(1)?.toLongOrNull()
+            ?.takeIf { it >= 0 }
+    }.getOrNull()
 
     private fun get(path: String): String? = runCatching {
         val url = URL("http://127.0.0.1:${KernelConfig.CONTROLLER_PORT}$path")
         val conn = url.openConnection() as HttpURLConnection
         conn.connectTimeout = 1500
-        conn.readTimeout = 2500
+        conn.readTimeout = 6000
         try {
             if (conn.responseCode != 200) return null
             conn.inputStream.bufferedReader().use { it.readText() }

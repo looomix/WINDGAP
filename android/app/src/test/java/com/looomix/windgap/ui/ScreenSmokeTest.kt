@@ -60,21 +60,42 @@ class ScreenSmokeTest {
         rxBytes = 18_940_211,
         txBytes = 3_204_115,
         connectedPath = "162.159.192.1:2408",
+        latencyMs = 54,
+        rxRate = 38_500f,
+        txRate = 4_100f,
+        rxSeries = List(40) { 12_000f + it * 300f },
+        txSeries = List(40) { 1_800f + it * 40f },
+        peakRate = 38_500f,
+        engineName = "mihomo 内核",
+        transport = "WireGuard · 多端口",
+        favorites = setOf("162.159.192.1"),
     )
 
     @Test
     fun homeConnectedLight() = compose("home-light", dark = false) {
-        HomeScreen(state = up, onToggle = {}, onPickEndpoint = {})
+        HomeScreen(state = up, onToggle = {})
     }
 
     @Test
     fun homeConnectedDark() = compose("home-dark", dark = true) {
-        HomeScreen(state = up, onToggle = {}, onPickEndpoint = {})
+        HomeScreen(state = up, onToggle = {})
     }
 
     @Test
     fun homeIdle() = compose("home-idle", dark = false) {
-        HomeScreen(state = down, onToggle = {}, onPickEndpoint = {})
+        HomeScreen(state = down, onToggle = {})
+    }
+
+    @Test
+    fun modeList() = compose("mode", dark = false) {
+        ModeScreen(
+            state = up,
+            onPick = {},
+            onProbe = {},
+            onEngine = {},
+            onKernelMode = {},
+            onFavorite = {},
+        )
     }
 
     @Test
@@ -86,15 +107,20 @@ class ScreenSmokeTest {
     fun settings() = compose("settings", dark = true) {
         SettingsScreen(
             state = up,
-            onEndpoint = {},
             onTheme = {},
             onReRegister = {},
             onClearLogs = {},
             onImport = { true },
             onProbe = {},
             onManual = { true },
-            onEngine = {},
             onKernelMode = {},
+            onProxyPort = {},
+            onAllowLan = {},
+            onIpv6 = {},
+            onDirectDomains = {},
+            onProxyDomains = {},
+            onAutoBoot = {},
+            onAutoConnect = {},
         )
     }
 

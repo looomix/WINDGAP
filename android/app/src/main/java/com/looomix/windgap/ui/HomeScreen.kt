@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,16 +34,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.looomix.windgap.Phase
+import com.looomix.windgap.Transport
 import com.looomix.windgap.UiState
 import com.looomix.windgap.core.Endpoints
-import com.looomix.windgap.core.Probe
 import kotlinx.coroutines.delay
 
 @Composable
 fun HomeScreen(
     state: UiState,
     onToggle: () -> Unit,
-    onPickEndpoint: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalPalette.current
@@ -119,90 +119,153 @@ fun HomeScreen(
             )
         }
 
+        // ---- the three numbers the desktop puts across the top -------------
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatCard(
+                label = "出口 IP",
+                value = state.exitIp ?: "—",
+                modifier = Modifier.weight(1.5f),
+                accent = state.phase == Phase.UP,
+            )
+            StatCard(
+                label = "国家/地区",
+                value = state.exitCountry ?: "—",
+                modifier = Modifier.weight(1f),
+            )
+            StatCard(
+                label = "延迟",
+                value = state.latencyMs?.let { "$it ms" } ?: "—",
+                modifier = Modifier.weight(1f),
+            )
+        }
+
         SectionCard("本次会话") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 KeyValue("时长", if (state.phase == Phase.UP) Endpoints.clock(elapsed) else "—", Modifier.weight(1f))
-                KeyValue("出口地址", state.exitIp ?: "—", Modifier.weight(1.4f))
+                KeyValue("出口地址", state.exitIp ?: "—", Modifier.weight(1.5f))
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 KeyValue("位置", state.exitCountry ?: "—", Modifier.weight(1f))
                 KeyValue(
                     "隧道",
-                    state.connectedPath?.let { "WireGuard · $it" } ?: "WireGuard",
-                    Modifier.weight(1.4f),
+                    when {
+                        state.connectedPath != null -> "${state.transport} · ${state.connectedPath}"
+                        state.phase == Phase.UP -> state.transport
+                        else -> state.engineName.ifBlank { "—" }
+                    },
+                    Modifier.weight(1.5f),
                 )
             }
         }
 
-        SectionCard("流量") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                KeyValue("下行", Endpoints.bytes(state.rxBytes), Modifier.weight(1f))
-                KeyValue("上行", Endpoints.bytes(state.txBytes), Modifier.weight(1f))
+        TransportCard(state)
+
+        SectionCard("实时流量") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LegendDot(p.accent, "下载 ${Endpoints.rate(state.rxRate)}")
+                Spacer(Modifier.width(14.dp))
+                LegendDot(p.warn, "上传 ${Endpoints.rate(state.txRate)}")
             }
             Spacer(Modifier.height(10.dp))
-            val total = (state.rxBytes + state.txBytes).coerceAtLeast(1)
-            val ratio = (state.rxBytes.toFloat() / total).coerceIn(0.02f, 0.98f)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(p.chip),
-            ) {
-                Box(
-                    Modifier
-                        .weight(ratio)
-                        .fillMaxSize()
-                        .background(p.accent),
-                )
-                Box(
-                    Modifier
-                        .weight(1f - ratio)
-                        .fillMaxSize()
-                        .background(p.warn),
-                )
+            TrafficChart(state.rxSeries, state.txSeries, state.peakRate)
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                KeyValue("本次下行", Endpoints.bytes(state.rxBytes), Modifier.weight(1f))
+                KeyValue("本次上行", Endpoints.bytes(state.txBytes), Modifier.weight(1f))
             }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "累计 ${Endpoints.bytes(state.rxBytes + state.txBytes)} · 峰值 ${Endpoints.rate(state.peakRate)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.faint,
+            )
         }
+    }
+}
 
-        SectionCard("接入点") {
-            Endpoints.all.forEach { endpoint ->
-                val on = endpoint.host == state.endpointHost
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(3.dp))
-                        .clickable { onPickEndpoint(endpoint.host) }
-                        .padding(vertical = 9.dp, horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
+@Composable
+private fun LegendDot(color: Color, label: String) {
+    val p = LocalPalette.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(color),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.bodySmall, color = p.dim)
+    }
+}
+
+/**
+ * The transport matrix. The desktop build carries six ways to reach Cloudflare;
+ * the phone core speaks WireGuard only, and saying so is more useful than
+ * listing five rows that would fail on tap.
+ */
+@Composable
+private fun TransportCard(state: UiState) {
+    val p = LocalPalette.current
+    var open by remember { mutableStateOf(true) }
+    val rows = listOf(
+        Transport("WireGuard", true, state.transport),
+        Transport("AWG", false, "桌面版专有"),
+        Transport("GOOL", false, "桌面版专有"),
+        Transport("MASQUE", false, "桌面版专有"),
+        Transport("MASQUE H2", false, "桌面版专有"),
+        Transport("MASQUE in MASQUE", false, "桌面版专有"),
+    )
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(p.card)
+            .border(1.dp, p.line, CardShape),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable { open = !open }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(3.dp, 12.dp).background(p.accent))
+            Spacer(Modifier.width(8.dp))
+            Text("传输协议", style = MaterialTheme.typography.titleMedium, color = p.ink)
+            Spacer(Modifier.weight(1f))
+            Text(if (open) "收起" else "展开", style = MaterialTheme.typography.bodySmall, color = p.faint)
+        }
+        if (open) {
+            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
+                rows.forEach { row ->
+                    Row(
                         Modifier
-                            .size(9.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(if (on) p.accent else Color.Transparent)
-                            .border(1.dp, if (on) p.accent else p.line, RoundedCornerShape(5.dp)),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        endpoint.label,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (on) p.ink else p.dim,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        Probe.label(state.latency[endpoint.host]),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (state.latency[endpoint.host] != null) p.dim else p.faint,
-                        fontSize = 11.sp,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        endpoint.host,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = p.faint,
-                        fontSize = 11.sp,
-                    )
+                            .fillMaxWidth()
+                            .padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            row.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (row.available) p.ink else p.dim,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            row.note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (row.available) p.accent else p.faint,
+                            fontSize = 11.sp,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(if (row.available) p.accent else p.line),
+                        )
+                    }
                 }
             }
         }

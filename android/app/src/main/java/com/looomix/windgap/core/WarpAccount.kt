@@ -140,6 +140,63 @@ class AccountStore(context: Context) {
         prefs.edit().putString(KEY_KERNEL_MODE, value.stored).apply()
     }
 
+    /** Mixed port the core listens on; the UI reads it back for exit probes. */
+    fun proxyPort(): Int = prefs.getInt(KEY_PROXY_PORT, 7890).takeIf { it in 1024..65535 } ?: 7890
+
+    fun setProxyPort(value: Int) {
+        if (value in 1024..65535) prefs.edit().putInt(KEY_PROXY_PORT, value).apply()
+    }
+
+    fun allowLan(): Boolean = prefs.getBoolean(KEY_ALLOW_LAN, false)
+
+    fun setAllowLan(value: Boolean) {
+        prefs.edit().putBoolean(KEY_ALLOW_LAN, value).apply()
+    }
+
+    fun ipv6(): Boolean = prefs.getBoolean(KEY_IPV6, false)
+
+    fun setIpv6(value: Boolean) {
+        prefs.edit().putBoolean(KEY_IPV6, value).apply()
+    }
+
+    fun directDomains(): String = prefs.getString(KEY_DIRECT_DOMAINS, null).orEmpty()
+
+    fun setDirectDomains(value: String) {
+        prefs.edit().putString(KEY_DIRECT_DOMAINS, value).apply()
+    }
+
+    fun proxyDomains(): String = prefs.getString(KEY_PROXY_DOMAINS, null).orEmpty()
+
+    fun setProxyDomains(value: String) {
+        prefs.edit().putString(KEY_PROXY_DOMAINS, value).apply()
+    }
+
+    /** Start the tunnel when the phone boots, without opening the app. */
+    fun autoBoot(): Boolean = prefs.getBoolean(KEY_AUTO_BOOT, false)
+
+    fun setAutoBoot(value: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_BOOT, value).apply()
+    }
+
+    /** Connect as soon as the activity starts. */
+    fun autoConnect(): Boolean = prefs.getBoolean(KEY_AUTO_CONNECT, false)
+
+    fun setAutoConnect(value: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_CONNECT, value).apply()
+    }
+
+    /** Starred endpoint hosts, kept in arrival order. */
+    fun favorites(): Set<String> =
+        prefs.getStringSet(KEY_FAVORITES, emptySet()).orEmpty()
+
+    fun toggleFavorite(host: String): Set<String> {
+        val next = favorites().toMutableSet().apply {
+            if (!add(host)) remove(host)
+        }
+        prefs.edit().putStringSet(KEY_FAVORITES, next).apply()
+        return next
+    }
+
     /** The endpoint and port that last carried a verified handshake. */
     fun lastPath(): Pair<String, Int>? {
         val host = prefs.getString(KEY_PATH_HOST, null) ?: return null
@@ -178,5 +235,13 @@ class AccountStore(context: Context) {
         const val KEY_PATH_PORT = "path_port"
         const val KEY_ENGINE = "engine"
         const val KEY_KERNEL_MODE = "kernel_mode"
+        const val KEY_PROXY_PORT = "proxy_port"
+        const val KEY_ALLOW_LAN = "allow_lan"
+        const val KEY_IPV6 = "ipv6"
+        const val KEY_DIRECT_DOMAINS = "direct_domains"
+        const val KEY_PROXY_DOMAINS = "proxy_domains"
+        const val KEY_AUTO_BOOT = "auto_boot"
+        const val KEY_AUTO_CONNECT = "auto_connect"
+        const val KEY_FAVORITES = "favorites"
     }
 }

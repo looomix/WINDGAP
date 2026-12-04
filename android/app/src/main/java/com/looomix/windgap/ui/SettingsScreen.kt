@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,15 +49,20 @@ import com.looomix.windgap.core.Probe
 @Composable
 fun SettingsScreen(
     state: UiState,
-    onEndpoint: (String) -> Unit,
     onTheme: (ThemeMode) -> Unit,
     onReRegister: () -> Unit,
     onClearLogs: () -> Unit,
     onImport: (String) -> Boolean,
     onProbe: () -> Unit,
     onManual: (String) -> Boolean,
-    onEngine: (Engine) -> Unit,
     onKernelMode: (KernelMode) -> Unit,
+    onProxyPort: (Int) -> Unit,
+    onAllowLan: (Boolean) -> Unit,
+    onIpv6: (Boolean) -> Unit,
+    onDirectDomains: (String) -> Unit,
+    onProxyDomains: (String) -> Unit,
+    onAutoBoot: (Boolean) -> Unit,
+    onAutoConnect: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalPalette.current
@@ -68,6 +72,14 @@ fun SettingsScreen(
     var paste by remember { mutableStateOf("") }
     var manualOpen by remember { mutableStateOf(false) }
     var manual by remember { mutableStateOf("") }
+    var portOpen by remember { mutableStateOf(false) }
+    var portText by remember { mutableStateOf("") }
+    var directOpen by remember { mutableStateOf(false) }
+    var directText by remember { mutableStateOf("") }
+    var proxyOpen by remember { mutableStateOf(false) }
+    var proxyText by remember { mutableStateOf("") }
+
+    val kernel = state.engine == Engine.KERNEL
 
     Column(
         modifier
@@ -76,6 +88,86 @@ fun SettingsScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // ---- connection and takeover ---------------------------------------
+        SectionCard("连接与接管") {
+            ValueRow(
+                label = "隧道引擎",
+                value = state.engine.label,
+                hint = "在「模式」页切换；内核模式才有下面的端口与分流",
+            )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+            ValueRow(
+                label = "本地代理端口",
+                value = "${state.proxyPort}",
+                hint = "HTTP 与 SOCKS5 同端口，只在内核模式生效",
+                onClick = {
+                    portText = state.proxyPort.toString()
+                    portOpen = true
+                },
+            )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+            SwitchRow(
+                label = "允许局域网访问（局域网共享）",
+                hint = "开启后其它设备可用本机 IP:${state.proxyPort} 作为代理",
+                checked = state.allowLan,
+                enabled = kernel,
+                onChange = onAllowLan,
+            )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+            SwitchRow(
+                label = "IPv6 双栈",
+                hint = "仅 IPv4 更稳；部分运营商对 WARP 的 v6 直接丢包",
+                checked = state.ipv6,
+                enabled = kernel,
+                onChange = onIpv6,
+            )
+            if (!kernel) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "WARP 直连由官方库接管接口，以上三项不参与；切到内核模式后生效。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = p.faint,
+                )
+            }
+        }
+
+        // ---- routing -------------------------------------------------------
+        SectionCard("分流规则") {
+            Segmented(
+                options = KernelMode.entries.map { it.stored to it.label },
+                selected = state.kernelMode.stored,
+                onSelect = { onKernelMode(KernelMode.of(it)) },
+            )
+            Spacer(Modifier.height(10.dp))
+            ValueRow(
+                label = "直连域名",
+                value = if (state.directDomains.isBlank()) "未设置" else "${countOf(state.directDomains)} 条",
+                hint = "域名后缀，逗号分隔，如 company.com, nas.lan",
+                onClick = {
+                    directText = state.directDomains
+                    directOpen = true
+                },
+            )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+            ValueRow(
+                label = "代理域名",
+                value = if (state.proxyDomains.isBlank()) "未设置" else "${countOf(state.proxyDomains)} 条",
+                hint = "强制走隧道的域名后缀，优先于直连列表之前的规则",
+                onClick = {
+                    proxyText = state.proxyDomains
+                    proxyOpen = true
+                },
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "局域网与私有网段在任何预设下都直连。内核不带离线 geo 库，" +
+                    "「绕过大陆」按 .cn 后缀判断，避免首次启动下载 12 MB 数据库。",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.faint,
+            )
+        }
+
+        // ---- endpoint ------------------------------------------------------
         SectionCard("接入点") {
             Endpoints.all.forEach { endpoint ->
                 val on = endpoint.host == state.endpointHost
@@ -83,14 +175,15 @@ fun SettingsScreen(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(3.dp))
-                        .clickable { onEndpoint(endpoint.host) }
+                        .clickable { /* selected from 模式 */ }
                         .background(if (on) p.accentSoft else Color.Transparent)
-                        .padding(vertical = 10.dp, horizontal = 8.dp),
+                        .padding(vertical = 8.dp, horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         Modifier
-                            .size(9.dp)
+                            .height(9.dp)
+                            .width(9.dp)
                             .clip(RoundedCornerShape(5.dp))
                             .background(if (on) p.accent else Color.Transparent)
                             .border(1.dp, if (on) p.accent else p.line, RoundedCornerShape(5.dp)),
@@ -98,20 +191,19 @@ fun SettingsScreen(
                     Spacer(Modifier.width(10.dp))
                     Text(
                         endpoint.label,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = p.ink,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (on) p.ink else p.dim,
                         modifier = Modifier.weight(1f),
+                        maxLines = 1,
                     )
                     Text(
                         Probe.label(state.latency[endpoint.host]),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (state.latency[endpoint.host] != null) p.dim else p.faint,
                     )
-                    Spacer(Modifier.width(10.dp))
-                    Text(endpoint.host, style = MaterialTheme.typography.bodySmall, color = p.faint)
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlineButton(
                     if (state.probing) "测速中…" else "测速并选最快",
@@ -131,37 +223,26 @@ fun SettingsScreen(
             )
         }
 
-        SectionCard("隧道引擎") {
-            Segmented(
-                options = Engine.entries.map { it.stored to it.label },
-                selected = state.engine.stored,
-                onSelect = { onEngine(Engine.of(it)) },
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                if (state.engine == Engine.KERNEL) {
-                    "内核模式由内置 mihomo 接管：分流规则、fake-ip DNS 与多协议都可用；" +
-                        "实验性，遇到问题请切回 WARP 直连。"
+        // ---- egress and startup -------------------------------------------
+        SectionCard("出口与启动") {
+            SwitchRow(
+                label = "开机自动连接",
+                hint = if (kernel) {
+                    "重启后直接拉起内核；需要 VPN 授权仍然有效"
                 } else {
-                    "WARP 直连走官方 WireGuard 库，最省电也最稳；内核模式功能更多但更重。"
+                    "仅内核模式支持开机直接拉起，直连模式请从应用内连接"
                 },
-                style = MaterialTheme.typography.bodySmall,
-                color = p.faint,
+                checked = state.autoBoot,
+                enabled = kernel,
+                onChange = onAutoBoot,
             )
-            if (state.engine == Engine.KERNEL) {
-                Spacer(Modifier.height(12.dp))
-                Segmented(
-                    options = KernelMode.entries.map { it.stored to it.label },
-                    selected = state.kernelMode.stored,
-                    onSelect = { onKernelMode(KernelMode.of(it)) },
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "「绕过大陆」按 GEOIP 把境内地址直连，其余走 WARP；局域网与私有网段两种预设都不走隧道。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = p.faint,
-                )
-            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+            SwitchRow(
+                label = "启动后自动连接",
+                hint = "打开应用时若已授权，立即接入上次的节点",
+                checked = state.autoConnect,
+                onChange = onAutoConnect,
+            )
         }
 
         SectionCard("外观") {
@@ -205,12 +286,17 @@ fun SettingsScreen(
                     importOpen = true
                 }
                 OutlineButton("重新注册设备", warn = true) { confirmReset = true }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlineButton("复制诊断", warn = false) {
                     val diag = buildString {
                         appendLine("WINDGAP Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
                         appendLine("abi=${Build.SUPPORTED_ABIS.firstOrNull() ?: "-"} sdk=${Build.VERSION.SDK_INT}")
-                        appendLine("phase=${state.phase} endpoint=${state.endpointHost} identities=${state.identities}")
-                        appendLine("exit=${state.exitIp ?: "-"} loc=${state.exitCountry ?: "-"}")
+                        appendLine("phase=${state.phase} engine=${state.engineName}")
+                        appendLine("endpoint=${state.endpointHost}:${state.port} identities=${state.identities}")
+                        appendLine("kernel=${state.kernelMode.stored} port=${state.proxyPort} lan=${state.allowLan} v6=${state.ipv6}")
+                        appendLine("exit=${state.exitIp ?: "-"} loc=${state.exitCountry ?: "-"} rtt=${state.latencyMs ?: "-"}")
                         appendLine("rx=${state.rxBytes} tx=${state.txBytes}")
                         appendLine("account=${state.account?.accountId ?: "-"}")
                         appendLine("--- log ---")
@@ -219,6 +305,7 @@ fun SettingsScreen(
                     val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     clip.setPrimaryClip(ClipData.newPlainText("WINDGAP diag", diag))
                 }
+                OutlineButton("清空日志", warn = false, onClick = onClearLogs)
             }
         }
 
@@ -233,8 +320,6 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = p.dim,
             )
-            Spacer(Modifier.height(10.dp))
-            OutlineButton("清空日志", warn = false, onClick = onClearLogs)
         }
 
         Spacer(Modifier.height(8.dp))
@@ -295,6 +380,74 @@ fun SettingsScreen(
         )
     }
 
+    if (portOpen) {
+        AlertDialog(
+            onDismissRequest = { portOpen = false },
+            title = { Text("本地代理端口") },
+            text = {
+                Column {
+                    Text(
+                        "1024–65535。改完下次连接生效；如果开了局域网共享，其它设备也要改。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.dim,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = portText,
+                        onValueChange = { portText = it.filter { c -> c.isDigit() }.take(5) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = p.accent,
+                            unfocusedBorderColor = p.line,
+                        ),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val value = portText.toIntOrNull()
+                    if (value != null) {
+                        onProxyPort(value)
+                        portOpen = false
+                    }
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { portOpen = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (directOpen) {
+        DomainDialog(
+            title = "直连域名",
+            hint = "逗号或换行分隔，例如 company.com, nas.lan。这些后缀永远不走隧道。",
+            value = directText,
+            onValueChange = { directText = it },
+            onConfirm = {
+                onDirectDomains(directText)
+                directOpen = false
+            },
+            onDismiss = { directOpen = false },
+        )
+    }
+
+    if (proxyOpen) {
+        DomainDialog(
+            title = "代理域名",
+            hint = "逗号或换行分隔。命中的域名强制走隧道，适合被墙的自有服务。",
+            value = proxyText,
+            onValueChange = { proxyText = it },
+            onConfirm = {
+                onProxyDomains(proxyText)
+                proxyOpen = false
+            },
+            onDismiss = { proxyOpen = false },
+        )
+    }
+
     if (importOpen) {
         AlertDialog(
             onDismissRequest = { importOpen = false },
@@ -333,6 +486,45 @@ fun SettingsScreen(
         )
     }
 }
+
+@Composable
+private fun DomainDialog(
+    title: String,
+    hint: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = p.dim)
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp),
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = p.accent,
+                        unfocusedBorderColor = p.line,
+                    ),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+private fun countOf(raw: String): Int =
+    raw.split(',', '\n', ' ').count { it.isNotBlank() }
 
 @Composable
 private fun OutlineButton(label: String, warn: Boolean, onClick: () -> Unit) {

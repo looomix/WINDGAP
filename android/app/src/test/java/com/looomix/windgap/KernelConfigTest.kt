@@ -2,6 +2,7 @@ package com.looomix.windgap
 
 import com.looomix.windgap.core.KernelConfig
 import com.looomix.windgap.core.KernelMode
+import com.looomix.windgap.core.KernelOptions
 import com.looomix.windgap.core.WarpAccount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,32 +29,81 @@ class KernelConfigTest {
         endpointHost = "162.159.192.1",
     )
 
-    private fun build(mode: KernelMode = KernelMode.GLOBAL, port: Int = 2408, fd: Int = 21) =
-        KernelConfig.build(account, "162.159.192.1", port, fd, mode)
+    private fun build(
+        mode: KernelMode = KernelMode.GLOBAL,
+        fd: Int = 21,
+        options: KernelOptions = KernelOptions(mode = mode),
+    ) = KernelConfig.build(account, "162.159.192.1", fd, options)
 
     @Test
     fun descriptorAndEndpointReachTheCore() {
-        val cfg = build(fd = 77, port = 500)
+        val cfg = build(fd = 77)
         assertTrue(cfg.contains("  file-descriptor: 77"))
         assertTrue(cfg.contains("    server: 162.159.192.1"))
-        assertTrue(cfg.contains("    port: 500"))
+    }
+
+    @Test
+    fun everyPortBecomesItsOwnOutbound() {
+        val cfg = build()
+        listOf(2408, 500, 1701, 4500).forEach { port ->
+            assertTrue("port $port should have an outbound", cfg.contains("  - name: warp-$port"))
+            assertTrue(cfg.contains("    port: $port"))
+        }
+        // The group is what the connect probe talks to; without it the delay
+        // test has nothing to select between.
+        assertTrue(cfg.contains("  - name: PROXY"))
+        assertTrue(cfg.contains("    type: url-test"))
     }
 
     @Test
     fun addressesLoseTheirPrefixLength() {
         val cfg = build()
-        // sing-wireguard wants the bare address; "/32" there makes the peer
-        // reject the config at startup instead of failing a handshake later.
+        // The core wants the bare address; "/32" there makes the peer reject the
+        // config at startup instead of failing a handshake later.
         assertTrue(cfg.contains("    ip: 172.16.0.2"))
-        assertTrue(cfg.contains("    ipv6: 2606:4700:110:8a1::2"))
         assertFalse(cfg.contains("172.16.0.2/32"))
     }
 
     @Test
-    fun routingPresetsDifferOnlyInTheGeoipRule() {
-        assertFalse(build(KernelMode.GLOBAL).contains("GEOIP,CN,DIRECT"))
-        assertTrue(build(KernelMode.CN_DIRECT).contains("GEOIP,CN,DIRECT"))
+    fun ipv6IsOnlyWrittenWhenTheUserEnabledIt() {
+        assertFalse(build().contains("    ipv6: 2606:4700:110:8a1::2"))
+        val dual = build(options = KernelOptions(ipv6 = true))
+        assertTrue(dual.contains("    ipv6: 2606:4700:110:8a1::2"))
+        assertTrue(dual.contains("ipv6: true"))
+    }
+
+    @Test
+    fun routingPresetsDifferOnlyInTheDomainRule() {
+        // A GEOIP rule would make the core download a 12 MB database on first
+        // start, which is the one thing this app cannot rely on.
+        assertFalse(build().contains("GEOIP,CN"))
+        assertFalse(build(KernelMode.CN_DIRECT).contains("GEOIP,CN"))
+        assertTrue(build(KernelMode.CN_DIRECT).contains("DOMAIN-SUFFIX,cn,DIRECT"))
         assertTrue(build().trimEnd().endsWith("- MATCH,PROXY"))
+    }
+
+    @Test
+    fun customDomainListsBecomeRules() {
+        val cfg = build(
+            options = KernelOptions(
+                mode = KernelMode.CUSTOM,
+                directDomains = KernelConfig.parseDomains("corp.example, nas.lan"),
+                proxyDomains = KernelConfig.parseDomains(" blocked.example "),
+            ),
+        )
+        assertTrue(cfg.contains("  - DOMAIN-SUFFIX,corp.example,DIRECT"))
+        assertTrue(cfg.contains("  - DOMAIN-SUFFIX,nas.lan,DIRECT"))
+        assertTrue(cfg.contains("  - DOMAIN-SUFFIX,blocked.example,PROXY"))
+    }
+
+    @Test
+    fun lanSharingMovesTheListenerOffLoopback() {
+        assertTrue(build().contains("bind-address: 127.0.0.1"))
+        assertTrue(build().contains("allow-lan: false"))
+        val shared = build(options = KernelOptions(allowLan = true, proxyPort = 10801))
+        assertTrue(shared.contains("allow-lan: true"))
+        assertFalse(shared.contains("bind-address: 127.0.0.1"))
+        assertTrue(shared.contains("mixed-port: 10801"))
     }
 
     @Test
@@ -64,6 +114,12 @@ class KernelConfigTest {
     }
 
     @Test
+    fun domainParsingTrimsAndDeduplicates() {
+        assertEquals(listOf("a.com", "b.com"), KernelConfig.parseDomains(" a.com, b.com\nA.COM "))
+        assertTrue(KernelConfig.parseDomains("").isEmpty())
+    }
+
+    @Test
     fun anUnopenedDescriptorIsRejected() {
         val thrown = runCatching { build(fd = 0) }.exceptionOrNull()
         assertTrue(thrown is IllegalArgumentException)
@@ -71,7 +127,7 @@ class KernelConfigTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun aPortOutsideTheEphemeralRangeIsRejected() {
-        KernelConfig.build(account, "162.159.192.1", 70000, 21)
+        KernelConfig.build(account, "162.159.192.1", 21, KernelOptions(proxyPort = 70000))
     }
 
     @Test
