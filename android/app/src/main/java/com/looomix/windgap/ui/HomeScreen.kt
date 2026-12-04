@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import com.looomix.windgap.Phase
 import com.looomix.windgap.UiState
 import com.looomix.windgap.core.Endpoints
+import com.looomix.windgap.core.Probe
 import kotlinx.coroutines.delay
 
 @Composable
@@ -189,6 +190,13 @@ fun HomeScreen(
                         color = if (on) p.ink else p.dim,
                         modifier = Modifier.weight(1f),
                     )
+                    Text(
+                        Probe.label(state.latency[endpoint.host]),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.latency[endpoint.host] != null) p.dim else p.faint,
+                        fontSize = 11.sp,
+                    )
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         endpoint.host,
                         style = MaterialTheme.typography.bodySmall,
