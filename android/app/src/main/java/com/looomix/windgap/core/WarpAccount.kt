@@ -126,6 +126,20 @@ class AccountStore(context: Context) {
         else prefs.edit().putInt(KEY_PORT, value).apply()
     }
 
+    /** Which engine the next connect should use. */
+    fun engine(): Engine = Engine.of(prefs.getString(KEY_ENGINE, null))
+
+    fun setEngine(value: Engine) {
+        prefs.edit().putString(KEY_ENGINE, value.stored).apply()
+    }
+
+    /** Routing preset handed to the core; ignored by the WARP engine. */
+    fun kernelMode(): KernelMode = KernelMode.of(prefs.getString(KEY_KERNEL_MODE, null))
+
+    fun setKernelMode(value: KernelMode) {
+        prefs.edit().putString(KEY_KERNEL_MODE, value.stored).apply()
+    }
+
     /** The endpoint and port that last carried a verified handshake. */
     fun lastPath(): Pair<String, Int>? {
         val host = prefs.getString(KEY_PATH_HOST, null) ?: return null
@@ -162,5 +176,7 @@ class AccountStore(context: Context) {
         const val KEY_PORT = "port"
         const val KEY_PATH_HOST = "path_host"
         const val KEY_PATH_PORT = "path_port"
+        const val KEY_ENGINE = "engine"
+        const val KEY_KERNEL_MODE = "kernel_mode"
     }
 }

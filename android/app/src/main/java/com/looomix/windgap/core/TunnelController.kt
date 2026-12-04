@@ -23,7 +23,7 @@ import java.io.StringReader
 class TunnelController(
     context: Context,
     private val onBackendState: (Tunnel.State) -> Unit,
-) {
+) : TunnelBackend {
 
     private val appContext = context.applicationContext
     private val backend: Backend by lazy { GoBackend(appContext) }
@@ -36,14 +36,16 @@ class TunnelController(
         }
     }
 
-    suspend fun up(account: WarpAccount, host: String, port: Int) {
+    override val engineName: String = "WireGuard (WARP)"
+
+    override suspend fun up(account: WarpAccount, host: String, port: Int) {
         val config = Config.parse(BufferedReader(StringReader(WgConfig.build(account, host, port))))
         withContext(Dispatchers.IO) {
             backend.setState(tunnel, Tunnel.State.UP, config)
         }
     }
 
-    suspend fun down() {
+    override suspend fun down() {
         withContext(Dispatchers.IO) {
             // A null config is the documented way to ask for DOWN; the backend
             // keeps the config itself once a tunnel has been brought up.
@@ -52,7 +54,7 @@ class TunnelController(
     }
 
     /** Null when the backend has nothing to report yet, or the tunnel is down. */
-    fun statistics(): Pair<Long, Long>? = runCatching {
+    override fun statistics(): Pair<Long, Long>? = runCatching {
         val stats = backend.getStatistics(tunnel)
         stats.totalRx() to stats.totalTx()
     }.getOrNull()
@@ -62,7 +64,9 @@ class TunnelController(
      * not completed one. This is the only trustworthy "the peer answered"
      * signal: an interface can be UP while the far side drops every packet.
      */
-    fun handshakeAgeSeconds(): Long? = runCatching {
+    override fun ready(): Boolean = handshakeAgeSeconds() != null
+
+    private fun handshakeAgeSeconds(): Long? = runCatching {
         val stats = backend.getStatistics(tunnel)
         val latest = stats.peers()
             .mapNotNull { stats.peer(it)?.latestHandshakeEpochMillis() }

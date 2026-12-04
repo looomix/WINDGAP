@@ -9,16 +9,20 @@ import androidx.lifecycle.viewModelScope
 import com.looomix.windgap.core.AccountStore
 import com.looomix.windgap.core.ConfigImport
 import com.looomix.windgap.core.Endpoints
+import com.looomix.windgap.core.Engine
+import com.looomix.windgap.core.KernelBackend
+import com.looomix.windgap.core.KernelMode
 import com.looomix.windgap.core.Paths
 import com.looomix.windgap.core.Probe
+import com.looomix.windgap.core.TunnelBackend
 import com.looomix.windgap.core.TunnelController
 import com.looomix.windgap.core.WarpAccount
 import com.looomix.windgap.core.WarpRegistrar
 import com.wireguard.android.backend.Tunnel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,6 +77,9 @@ data class UiState(
     /** Endpoint host -> TCP round trip in ms, empty until "测速" runs. */
     val latency: Map<String, Long?> = emptyMap(),
     val probing: Boolean = false,
+    /** Which engine the next connect uses; the current one while up. */
+    val engine: Engine = Engine.WARP,
+    val kernelMode: KernelMode = KernelMode.GLOBAL,
 )
 
 /**
@@ -85,7 +92,14 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
-    private val tunnel = TunnelController(app) { backendState -> onBackendState(backendState) }
+    private val warp = TunnelController(app) { backendState -> onBackendState(backendState) }
+    private val kernel = KernelBackend(app)
+
+    /**
+     * The engine for the attempt about to run. The choice is frozen at connect
+     * time: swapping mid-session would leave the other engine's interface open.
+     */
+    private var backend: TunnelBackend = warp
 
     private var ticker: Job? = null
     private var exitJob: Job? = null
@@ -120,6 +134,8 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                 endpointHost = store.endpoint() ?: Endpoints.automatic.host,
                 identities = store.count(),
                 port = store.port() ?: 2408,
+                engine = store.engine(),
+                kernelMode = store.kernelMode(),
             )
         }
         log(if (account == null) "未找到设备身份，首次连接会注册一个新的 WARP 账号" else "已载入本机 WARP 身份")
@@ -130,6 +146,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
 
     fun connect() {
         if (_state.value.busy || _state.value.phase == Phase.UP) return
+        backend = if (_state.value.engine == Engine.KERNEL) kernel else warp
         attemptJob = viewModelScope.launch { runConnect() }
     }
 
@@ -138,7 +155,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _state.update { it.copy(busy = true, progress = null) }
             runCatching {
-                withContext(Dispatchers.IO) { tunnel.down() }
+                withContext(Dispatchers.IO) { backend.down() }
             }.onFailure { log("断开时出错：${it.message}", warn = true) }
             markDown("已断开")
         }
@@ -154,7 +171,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(busy = true, phase = Phase.CONNECTING, error = null, progress = null)
         }
-        if (keepSession) runCatching { withContext(Dispatchers.IO) { tunnel.down() } }
+        if (keepSession) runCatching { withContext(Dispatchers.IO) { backend.down() } }
 
         var account: WarpAccount = _state.value.account ?: registerIdentity() ?: return
 
@@ -169,10 +186,10 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(progress = label) }
             log("正在接入 $host:$port")
 
-            val up = runCatching { withContext(Dispatchers.IO) { tunnel.up(account, host, port) } }
+            val up = runCatching { withContext(Dispatchers.IO) { backend.up(account, host, port) } }
             if (up.isFailure) {
                 log("接口未能建立：${humanize(up.exceptionOrNull())}", warn = true)
-                runCatching { withContext(Dispatchers.IO) { tunnel.down() } }
+                runCatching { withContext(Dispatchers.IO) { backend.down() } }
                 delay(backoff(attempt))
                 continue
             }
@@ -186,7 +203,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             log("$host:$port 没有握手回应", warn = true)
-            runCatching { withContext(Dispatchers.IO) { tunnel.down() } }
+            runCatching { withContext(Dispatchers.IO) { backend.down() } }
             delay(backoff(attempt))
 
             // One more identity is cheaper than another round of dead ports.
@@ -210,7 +227,10 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun awaitHandshake(): Boolean {
         repeat(15) {
             delay(400)
-            if (tunnel.handshakeAgeSeconds() != null) return true
+            // ready() may hit the core's loopback controller, so it must not run
+            // on the main dispatcher.
+            val alive = withContext(Dispatchers.IO) { backend.ready() }
+            if (alive) return true
         }
         return false
     }
@@ -225,6 +245,27 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     internal fun orderedPorts(): List<Int> {
         val pinned = _state.value.port
         return listOf(pinned) + Endpoints.ports.filter { it != pinned }
+    }
+
+    /**
+     * Switches the engine for the next connect. A running tunnel is torn down
+     * first: both engines own a VpnService interface, and two at once fight over
+     * the single VPN slot the system grants.
+     */
+    fun setEngine(value: Engine) {
+        if (value == _state.value.engine) return
+        if (_state.value.phase != Phase.DOWN) {
+            log("切换引擎前先断开当前隧道", warn = true)
+            return
+        }
+        store.setEngine(value)
+        _state.update { it.copy(engine = value) }
+        log("引擎切换为「${value.label}」，下次连接生效")
+    }
+
+    fun setKernelMode(value: KernelMode) {
+        store.setKernelMode(value)
+        _state.update { it.copy(kernelMode = value) }
     }
 
     fun setPort(port: Int) {
@@ -327,7 +368,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     fun reRegister() {
         viewModelScope.launch {
             if (_state.value.phase == Phase.UP) {
-                withContext(Dispatchers.IO) { runCatching { tunnel.down() } }
+                withContext(Dispatchers.IO) { runCatching { backend.down() } }
             }
             store.clear()
             _state.update {
@@ -411,7 +452,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         ticker?.cancel()
         ticker = viewModelScope.launch {
             while (true) {
-                val stats = withContext(Dispatchers.IO) { tunnel.statistics() }
+                val stats = withContext(Dispatchers.IO) { backend.statistics() }
                 if (stats != null) {
                     _state.update { it.copy(rxBytes = stats.first, txBytes = stats.second) }
                 }

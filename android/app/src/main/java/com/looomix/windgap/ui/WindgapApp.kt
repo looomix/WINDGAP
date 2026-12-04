@@ -160,6 +160,8 @@ fun WindgapApp(state: UiState, vm: WindgapViewModel) {
                     onImport = vm::importConfig,
                     onProbe = vm::probe,
                     onManual = vm::setEndpointRaw,
+                    onEngine = vm::setEngine,
+                    onKernelMode = vm::setKernelMode,
                 )
             }
         }

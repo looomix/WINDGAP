@@ -43,6 +43,8 @@ import com.looomix.windgap.Phase
 import com.looomix.windgap.ThemeMode
 import com.looomix.windgap.UiState
 import com.looomix.windgap.core.Endpoints
+import com.looomix.windgap.core.Engine
+import com.looomix.windgap.core.KernelMode
 import com.looomix.windgap.core.Probe
 
 @Composable
@@ -55,6 +57,8 @@ fun SettingsScreen(
     onImport: (String) -> Boolean,
     onProbe: () -> Unit,
     onManual: (String) -> Boolean,
+    onEngine: (Engine) -> Unit,
+    onKernelMode: (KernelMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalPalette.current
@@ -125,6 +129,39 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = p.faint,
             )
+        }
+
+        SectionCard("隧道引擎") {
+            Segmented(
+                options = Engine.entries.map { it.stored to it.label },
+                selected = state.engine.stored,
+                onSelect = { onEngine(Engine.of(it)) },
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (state.engine == Engine.KERNEL) {
+                    "内核模式由内置 mihomo 接管：分流规则、fake-ip DNS 与多协议都可用；" +
+                        "实验性，遇到问题请切回 WARP 直连。"
+                } else {
+                    "WARP 直连走官方 WireGuard 库，最省电也最稳；内核模式功能更多但更重。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = p.faint,
+            )
+            if (state.engine == Engine.KERNEL) {
+                Spacer(Modifier.height(12.dp))
+                Segmented(
+                    options = KernelMode.entries.map { it.stored to it.label },
+                    selected = state.kernelMode.stored,
+                    onSelect = { onKernelMode(KernelMode.of(it)) },
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "「绕过大陆」按 GEOIP 把境内地址直连，其余走 WARP；局域网与私有网段两种预设都不走隧道。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = p.faint,
+                )
+            }
         }
 
         SectionCard("外观") {

@@ -12,8 +12,8 @@ android {
         applicationId = "com.looomix.windgap"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.3.0"
     }
 
     // One APK per ABI plus a universal fallback: a phone downloads 12 MB instead
@@ -92,6 +92,11 @@ dependencies {
     // Official WireGuard tunnel for Android: VpnService plumbing plus the
     // userspace wireguard-go backend, packaged as an AAR with native libs.
     implementation("com.wireguard.android:tunnel:1.0.20230706")
+
+    // mihomo compiled into the app by gomobile (see bridge/README.md). Regenerate
+    // with `go run ./bridge/build.go`; the AAR carries one .so per ABI.
+    implementation(files("libs/wgbridge.aar"))
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.test:core:1.6.1")

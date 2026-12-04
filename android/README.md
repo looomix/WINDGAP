@@ -32,16 +32,17 @@
 
 | | 桌面版 | Android 版 |
 | --- | --- | --- |
-| 隧道 | mihomo 内核（AWG / MASQUE / Psiphon / VPN Gate / 分流 / TUN） | WireGuard，WARP 官方口径 |
+| 隧道 | mihomo 内核（AWG / MASQUE / Psiphon / VPN Gate / 分流 / TUN） | 两套引擎：WARP 直连（WireGuard 库）／内核模式（内置 mihomo） |
 | 接入点 | 节点表，多协议 | 6 个 WARP 接入点 |
-| 分流规则 | 支持 | 无，全局接管 |
+| 分流规则 | 支持 | 内核模式支持（全局 / 绕过大陆，私有网段始终直连） |
 | 测速选路 | 支持 | 支持，设置页一键选最快 |
 | 手动接入点 | 支持 | 支持，`host:port` |
 | 多身份 | 账号轮换 | 多身份保存，失败自动切换 |
 | 界面 | walk 自绘 + GDI | Compose |
 
-Android 版没有协议矩阵和分流规则：那部分依赖 mihomo 内核，需要 gomobile + NDK 打包。
-这一版刻意只做 WARP 这一条闭环，保持工程可读、可维护。
+WARP 直连引擎只走一条闭环：轻、省电、默认。内核模式把 mihomo 用 gomobile 编译进 `app/libs/wgbridge.aar`，
+由 `KernelVpnService` 建 TUN 并把描述符交给内核，因此分流规则、fake-ip DNS 与协议矩阵由同一份配置驱动。
+内核模式是实验性的：它可以工作，但还没有在真机上做过长时间稳定性验证，出问题时切回 WARP 直连即可。
 
 ## 构建
 
@@ -73,9 +74,8 @@ app/src/main/java/com/looomix/windgap/
 ├── MainActivity.kt          单 Activity，主题跟随设置
 ├── WindgapViewModel.kt      隧道状态机、注册、统计轮询、日志环形缓冲
 ├── core/
-│   ├── Endpoints.kt         接入点表与端口候选、host:port 解析
+│   ├── Endpoints.kt         接入点表与端口候选
 │   ├── Paths.kt             探测顺序：先扫默认端口再换端口
-│   ├── Probe.kt             接入点 TCP 往返计时与排序
 │   ├── WarpAccount.kt       身份模型 + 多身份存储
 │   ├── ConfigImport.kt      wg-quick / JSON 导入
 │   ├── WarpRegistrar.kt     WARP 注册接口（对端公钥固定）
@@ -84,9 +84,9 @@ app/src/main/java/com/looomix/windgap/
 └── ui/
     ├── Theme.kt             双主题调色板与字体
     ├── Components.kt        卡片、八边形连接键、分段选择、标签栏
-    ├── HomeScreen.kt        连接键 + 会话 + 流量 + 接入点延迟
+    ├── HomeScreen.kt        连接键 + 会话 + 流量 + 接入点
     ├── LogsScreen.kt        可筛选、可复制的运行日志
-    ├── SettingsScreen.kt    接入点（测速 / 手动）、外观、设备、关于
+    ├── SettingsScreen.kt    接入点、外观、设备、关于
     └── WindgapApp.kt        品牌栏、标签栏、VPN 授权流程
 ```
 
@@ -105,4 +105,4 @@ app/src/main/java/com/looomix/windgap/
 
 GPL-3.0，全文见仓库根目录 `LICENSE`。
 
-隧道能力来自官方 `com.wireguard.android:tunnel`（Apache-2.0），WireGuard 名称与 Android 隧道库版权归 WireGuard LLC；界面基于 Jetpack Compose 与 AndroidX（Apache-2.0）；字体 Barlow 采用 SIL OFL 1.1。完整清单与桌面端依赖一并列在根目录 README 的「许可与致谢」。
+内核模式打包的 mihomo（GPL-3.0）与官方 `com.wireguard.android:tunnel`（Apache-2.0），WireGuard 名称与 Android 隧道库版权归 WireGuard LLC；界面基于 Jetpack Compose 与 AndroidX（Apache-2.0）；字体 Barlow 采用 SIL OFL 1.1。完整清单与桌面端依赖一并列在根目录 README 的「许可与致谢」。
