@@ -26,6 +26,14 @@ object WarpRegistrar {
     private const val USER_AGENT = "okhttp/3.12.1"
     private const val CLIENT_VERSION = "a-6.30-3189"
 
+    /**
+     * WARP's own peer key. Every registration reply carries it, and the transport
+     * is otherwise a plain "trust whatever key the server sent" handshake — so a
+     * tampered reply could point the tunnel at a third party. Pinning it turns
+     * that into a hard failure instead of a silent reroute.
+     */
+    private const val WARP_PEER_KEY = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
+
     fun register(endpointHost: String = Endpoints.automatic.host): WarpAccount {
         val keyPair = KeyPair()
         val body = JSONObject().apply {
@@ -100,14 +108,18 @@ object WarpRegistrar {
         val peer = config.optJSONArray("peers")?.optJSONObject(0)
             ?: throw IllegalStateException("注册响应里没有 peer：${text.take(160)}")
 
+        val peerKey = peer.getString("public_key")
+        if (peerKey != WARP_PEER_KEY) {
+            throw IllegalStateException("服务端公钥不是 WARP 的，已中止连接（可能的中间人）：$peerKey")
+        }
+
         return WarpAccount(
             privateKey = privateKey,
             publicKey = publicKey,
-            peerPublicKey = peer.getString("public_key"),
+            peerPublicKey = peerKey,
             addressV4 = addresses.optString("v4").ifBlank { "172.16.0.2" },
             addressV6 = addresses.optString("v6"),
             accountId = node.optString("id").ifBlank { node.optJSONObject("account")?.optString("id").orEmpty() },
-            token = node.optString("token").ifBlank { node.optJSONObject("account")?.optString("token").orEmpty() },
             endpointHost = endpointHost,
         )
     }

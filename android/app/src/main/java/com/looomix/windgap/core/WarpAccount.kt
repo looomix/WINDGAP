@@ -1,6 +1,7 @@
 package com.looomix.windgap.core
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -15,52 +16,95 @@ data class WarpAccount(
     val addressV4: String,
     val addressV6: String,
     val accountId: String,
-    val token: String,
     val endpointHost: String,
 ) {
 
-    fun toJson(): String = JSONObject().apply {
+    fun toJson(): JSONObject = JSONObject().apply {
         put("private_key", privateKey)
         put("public_key", publicKey)
         put("peer_public_key", peerPublicKey)
         put("address_v4", addressV4)
         put("address_v6", addressV6)
         put("account_id", accountId)
-        put("token", token)
         put("endpoint_host", endpointHost)
-    }.toString()
+    }
+
+    /** A one-line identity for the settings page, never including the key. */
+    val shortId: String
+        get() = accountId.take(8).ifBlank { "imported" }
 
     companion object {
-        fun fromJson(text: String): WarpAccount? = runCatching {
-            val o = JSONObject(text)
+        fun fromJson(o: JSONObject): WarpAccount? = runCatching {
+            val priv = o.getString("private_key")
+            val pub = o.getString("public_key")
+            if (!Keys.looksValid(priv) || !Keys.looksValid(pub)) return null
             WarpAccount(
-                privateKey = o.getString("private_key"),
-                publicKey = o.getString("public_key"),
+                privateKey = priv,
+                publicKey = pub,
                 peerPublicKey = o.getString("peer_public_key"),
-                addressV4 = o.optString("address_v4"),
+                addressV4 = o.optString("address_v4").ifBlank { "172.16.0.2" },
                 addressV6 = o.optString("address_v6"),
                 accountId = o.optString("account_id"),
-                token = o.optString("token"),
-                endpointHost = o.optString("endpoint_host", Endpoints.automatic.host),
+                endpointHost = o.optString("endpoint_host").ifBlank { Endpoints.automatic.host },
             )
         }.getOrNull()
+
+        fun fromJson(text: String): WarpAccount? = runCatching { fromJson(JSONObject(text)) }.getOrNull()
     }
 }
 
-/** The device identity plus the two display preferences, all in one private file. */
+/** WireGuard keys are 32 bytes of base64: 44 characters ending in one pad. */
+internal object Keys {
+    fun looksValid(value: String): Boolean = value.length == 44 && value.endsWith("=")
+}
+
+/**
+ * The device identities plus display preferences, all in one private file.
+ *
+ * Several identities are kept on purpose: a WARP device can go bad (revoked,
+ * rate-limited by the registration API, or simply slow from this network) and
+ * the cheapest recovery is to switch to another one instead of registering a
+ * third while the first two are still on Cloudflare's books.
+ */
 class AccountStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("windgap", Context.MODE_PRIVATE)
 
-    fun load(): WarpAccount? = prefs.getString(KEY_ACCOUNT, null)?.let { WarpAccount.fromJson(it) }
+    fun accounts(): List<WarpAccount> {
+        migrateLegacy()
+        val raw = prefs.getString(KEY_ACCOUNTS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.let { WarpAccount.fromJson(it) }
+            }
+        }.getOrDefault(emptyList())
+    }
 
+    fun load(): WarpAccount? {
+        val list = accounts()
+        val active = prefs.getString(KEY_ACTIVE, null)
+        return list.firstOrNull { it.publicKey == active } ?: list.firstOrNull()
+    }
+
+    /** Adds or replaces the identity with the same public key, then makes it active. */
     fun save(account: WarpAccount) {
-        prefs.edit().putString(KEY_ACCOUNT, account.toJson()).apply()
+        val list = accounts().filterNot { it.publicKey == account.publicKey } + account
+        write(list, account.publicKey)
+    }
+
+    /** Switches to an identity other than [wornOut]; null when there is none. */
+    fun rotate(wornOut: WarpAccount): WarpAccount? {
+        val next = accounts().firstOrNull { it.publicKey != wornOut.publicKey } ?: return null
+        prefs.edit().putString(KEY_ACTIVE, next.publicKey).apply()
+        return next
     }
 
     fun clear() {
-        prefs.edit().remove(KEY_ACCOUNT).apply()
+        prefs.edit().remove(KEY_ACCOUNTS).remove(KEY_ACTIVE).remove(LEGACY_ACCOUNT).apply()
     }
+
+    fun count(): Int = accounts().size
 
     fun theme(): String? = prefs.getString(KEY_THEME, null)
 
@@ -74,9 +118,40 @@ class AccountStore(context: Context) {
         prefs.edit().putString(KEY_ENDPOINT, value).apply()
     }
 
+    /** The endpoint and port that last carried a verified handshake. */
+    fun lastPath(): Pair<String, Int>? {
+        val host = prefs.getString(KEY_PATH_HOST, null) ?: return null
+        return host to prefs.getInt(KEY_PATH_PORT, 2408)
+    }
+
+    fun setLastPath(host: String, port: Int) {
+        prefs.edit().putString(KEY_PATH_HOST, host).putInt(KEY_PATH_PORT, port).apply()
+    }
+
+    private fun write(list: List<WarpAccount>, activePublicKey: String) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it.toJson()) }
+        prefs.edit()
+            .putString(KEY_ACCOUNTS, arr.toString())
+            .putString(KEY_ACTIVE, activePublicKey)
+            .apply()
+    }
+
+    /** One identity per install was the old layout; lift it into the list once. */
+    private fun migrateLegacy() {
+        if (prefs.contains(KEY_ACCOUNTS)) return
+        val legacy = prefs.getString(LEGACY_ACCOUNT, null) ?: return
+        WarpAccount.fromJson(legacy)?.let { write(listOf(it), it.publicKey) }
+        prefs.edit().remove(LEGACY_ACCOUNT).apply()
+    }
+
     private companion object {
-        const val KEY_ACCOUNT = "account"
+        const val KEY_ACCOUNTS = "accounts"
+        const val KEY_ACTIVE = "active"
+        const val LEGACY_ACCOUNT = "account"
         const val KEY_THEME = "theme"
         const val KEY_ENDPOINT = "endpoint"
+        const val KEY_PATH_HOST = "path_host"
+        const val KEY_PATH_PORT = "path_port"
     }
 }

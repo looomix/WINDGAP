@@ -13,7 +13,7 @@ import java.io.StringReader
 /**
  * Owns the single WireGuard tunnel. The official Android backend wraps a
  * userspace wireguard-go instance in a VpnService, so no root and no kernel
- * module are involved; the OS asks the user for VPN consent once.
+ * module is involved; the OS asks the user for VPN consent once.
  *
  * The backend is created lazily and reused: GoBackend keeps the service
  * connection, and building a second one would race the first. Its setState()
@@ -36,8 +36,8 @@ class TunnelController(
         }
     }
 
-    suspend fun up(account: WarpAccount, host: String) {
-        val config = Config.parse(BufferedReader(StringReader(WgConfig.build(account, host))))
+    suspend fun up(account: WarpAccount, host: String, port: Int) {
+        val config = Config.parse(BufferedReader(StringReader(WgConfig.build(account, host, port))))
         withContext(Dispatchers.IO) {
             backend.setState(tunnel, Tunnel.State.UP, config)
         }
@@ -55,6 +55,19 @@ class TunnelController(
     fun statistics(): Pair<Long, Long>? = runCatching {
         val stats = backend.getStatistics(tunnel)
         stats.totalRx() to stats.totalTx()
+    }.getOrNull()
+
+    /**
+     * Seconds since the last successful handshake, or null when this session has
+     * not completed one. This is the only trustworthy "the peer answered"
+     * signal: an interface can be UP while the far side drops every packet.
+     */
+    fun handshakeAgeSeconds(): Long? = runCatching {
+        val stats = backend.getStatistics(tunnel)
+        val latest = stats.peers()
+            .mapNotNull { stats.peer(it)?.latestHandshakeEpochMillis() }
+            .maxOrNull() ?: 0L
+        if (latest <= 0L) null else (System.currentTimeMillis() - latest) / 1000
     }.getOrNull()
 
     private companion object {
