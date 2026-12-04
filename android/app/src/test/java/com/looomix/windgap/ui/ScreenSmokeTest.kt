@@ -50,6 +50,7 @@ class ScreenSmokeTest {
         endpointHost = "162.159.192.1",
         logs = sampleLogs,
         theme = ThemeMode.LIGHT,
+        latency = mapOf("162.159.192.1" to 41L, "188.114.96.1" to null),
     )
 
     private val up = down.copy(
@@ -91,6 +92,8 @@ class ScreenSmokeTest {
             onReRegister = {},
             onClearLogs = {},
             onImport = { true },
+            onProbe = {},
+            onManual = { true },
         )
     }
 

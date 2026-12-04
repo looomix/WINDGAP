@@ -158,6 +158,8 @@ fun WindgapApp(state: UiState, vm: WindgapViewModel) {
                     onReRegister = vm::reRegister,
                     onClearLogs = vm::clearLogs,
                     onImport = vm::importConfig,
+                    onProbe = vm::probe,
+                    onManual = vm::setEndpointRaw,
                 )
             }
         }
