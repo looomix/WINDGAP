@@ -5,8 +5,10 @@
 //     icons (supersampled for clean edges);
 //   - logo.ico, the multi-size icon rsrc bakes into the executable.
 //
-// The mark is the same shape drawn live in the navigation bar (a cut-corner
-// square with a wind stroke), so the icon and the in-app brand never drift.
+// The mark is the same geometry the Android launcher uses: a rounded pine tile
+// with three parallel wind slats, cut by one slanted slit so the tile shows
+// through. "Wind through a gap" is the name; drawing it with primitives keeps
+// the icon and the in-app brand from drifting.
 //
 // Usage (from the project root):
 //
@@ -27,53 +29,62 @@ import (
 )
 
 var (
-	pine = color.NRGBA{31, 92, 74, 255}    // #1F5C4A
-	bone = color.NRGBA{252, 250, 244, 255} // #FCFAF4
+	pine = color.NRGBA{27, 65, 51, 255}    // #1B4133
+	bone = color.NRGBA{246, 240, 226, 255} // #F6F0E2
 )
 
-// zig are the wind-stroke vertices in unit coordinates.
-var zig = [][2]float64{{0.18, 0.70}, {0.40, 0.30}, {0.56, 0.56}, {0.74, 0.24}}
+const (
+	// Tile geometry, unit square.
+	tileRadius = 0.221 // corner radius
 
-const strokeW = 0.105
+	// Slats run left to right and rise to the right; the slope is dy/dx in
+	// image coordinates, negative because y grows downwards.
+	slatSlope  = -0.246
+	slatLeft   = 0.160
+	slatRight  = 0.900
+	slatHeight = 0.058
+	slatFirst  = 0.600 // centre line of the lowest slat at x = 0.5
+	slatGap    = 0.130 // centre-to-centre spacing
 
-// insideMark reports whether a unit-square point is inside the badge: a
-// rounded square with the top-right corner cut away.
-func insideMark(x, y float64) bool {
-	if x > 0.78 && y < 0.18 {
-		return false
-	}
-	if x > 0.90 && y < 0.34 {
-		return false
-	}
-	const r = 0.10
-	cx := math.Min(math.Max(x, r), 1-r)
-	cy := math.Min(math.Max(y, r), 1-r)
+	// One slit crosses every slat, slightly off vertical.
+	slitHalf   = 0.016
+	slitCenter = 0.585 // mid-line at y = 0; it drifts left as y grows
+	slitDrift  = -0.075
+)
+
+// insideTile reports whether a unit-square point is inside the rounded tile.
+func insideTile(x, y float64) bool {
+	lo, hi := tileRadius, 1-tileRadius
+	cx := math.Min(math.Max(x, lo), hi)
+	cy := math.Min(math.Max(y, lo), hi)
 	dx, dy := x-cx, y-cy
-	return dx*dx+dy*dy <= r*r
+	return dx*dx+dy*dy <= tileRadius*tileRadius
 }
 
-// nearStroke reports whether a unit point is within half a stroke width of the
-// wind polyline.
-func nearStroke(x, y float64) bool {
-	for i := 0; i+1 < len(zig); i++ {
-		if segDist(x, y, zig[i], zig[i+1]) <= strokeW/2 {
-			return true
+// insideSlat reports whether a point falls in one of the wind slats, with the
+// slit taken out so the tile shows through it.
+func insideSlat(x, y float64) bool {
+	if x < slatLeft || x > slatRight {
+		return false
+	}
+	centre := lowestSlatCentre(x)
+	for i := 0; i < 3; i++ {
+		if math.Abs(y-centre) <= slatHeight/2 {
+			return math.Abs(x-slitCentre(y)) > slitHalf
 		}
+		centre -= slatGap
 	}
 	return false
 }
 
-func segDist(px, py float64, a, b [2]float64) float64 {
-	vx, vy := b[0]-a[0], b[1]-a[1]
-	wx, wy := px-a[0], py-a[1]
-	L := vx*vx + vy*vy
-	t := 0.0
-	if L > 0 {
-		t = (wx*vx + wy*vy) / L
-		t = math.Min(1, math.Max(0, t))
-	}
-	dx, dy := px-(a[0]+t*vx), py-(a[1]+t*vy)
-	return math.Hypot(dx, dy)
+// lowestSlatCentre is the centre line of the lowest slat at a given x.
+func lowestSlatCentre(x float64) float64 {
+	return slatFirst + slatSlope*(x-0.5)
+}
+
+// slitCentre is the mid-line of the slit at a given y.
+func slitCentre(y float64) float64 {
+	return slitCenter + slitDrift*y
 }
 
 // render draws the mark at size px with 4x4 supersampling.
@@ -89,9 +100,9 @@ func render(size int) *image.NRGBA {
 					v := (float64(py) + (float64(sy)+0.5)/ss) / float64(size)
 					var c color.NRGBA
 					switch {
-					case nearStroke(u, v):
+					case insideSlat(u, v):
 						c = bone
-					case insideMark(u, v):
+					case insideTile(u, v):
 						c = pine
 					default:
 						c = color.NRGBA{}
