@@ -40,8 +40,14 @@ class KernelVpnService : VpnService() {
             ACTION_CONNECT -> {
                 if (!running) startEngine(intent)
             }
+            // A sticky restart arrives with a null intent and has no session
+            // left to restore: the descriptor died with the old process.
+            null -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startEngine(intent: Intent) {
@@ -111,6 +117,7 @@ class KernelVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        lastError = "VPN 授权被系统收回"
         stopEngine()
         stopSelf()
     }

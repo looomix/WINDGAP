@@ -225,7 +225,7 @@ fun SettingsScreen(
         SectionCard("关于") {
             KeyValue("版本", BuildConfig.VERSION_NAME)
             Spacer(Modifier.height(10.dp))
-            KeyValue("隧道后端", "wireguard-android GoBackend（用户态）")
+            KeyValue("隧道后端", state.engineName.ifBlank { "尚未连接" })
             Spacer(Modifier.height(10.dp))
             Text(
                 "WINDGAP 风隙 · GPL-3.0。界面与桌面版共用一套设计语言；" +

@@ -12,8 +12,8 @@ android {
         applicationId = "com.looomix.windgap"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.3.0"
+        versionCode = 6
+        versionName = "1.3.1"
     }
 
     // One APK per ABI plus a universal fallback: a phone downloads 12 MB instead
@@ -59,6 +59,14 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        jniLibs {
+            // The in-app core is ~60 MB per ABI; stored uncompressed it would
+            // triple the download. Compressed means it is unpacked at install.
+            useLegacyPackaging = true
+            // JNA ships every ABI it ever supported; only the three the app
+            // declares are worth the bytes.
+            excludes += listOf("lib/x86/**", "lib/mips/**", "lib/mips64/**", "lib/armeabi/**")
         }
     }
 

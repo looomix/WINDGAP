@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.looomix.windgap.core.AccountStore
@@ -80,6 +81,8 @@ data class UiState(
     /** Which engine the next connect uses; the current one while up. */
     val engine: Engine = Engine.WARP,
     val kernelMode: KernelMode = KernelMode.GLOBAL,
+    /** Name of the engine currently carrying (or attempting) the tunnel. */
+    val engineName: String = "",
 )
 
 /**
@@ -105,7 +108,17 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     private var exitJob: Job? = null
     private var attemptJob: Job? = null
     private val connectivity = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    private var sawFirstNetwork = false
+
+    /**
+     * The engine frozen at connect time. WireGuard's VpnService reports its own
+     * state changes, and once the kernel engine owns the single VPN slot the
+     * system revokes the WireGuard interface — those events are not ours to act
+     * on, and acting on them made the home button flip between up and down.
+     */
+    private var activeEngine: Engine = Engine.WARP
+
+    /** The physical network the current session was built on. */
+    private var sessionNetwork: Network? = null
 
     /**
      * A phone changes networks constantly. Rebuilding the tunnel on the new one
@@ -114,15 +127,23 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            if (!sawFirstNetwork) {
-                sawFirstNetwork = true
-                return
-            }
-            if (_state.value.phase == Phase.UP) {
-                log("网络已切换，重建隧道", warn = true)
-                viewModelScope.launch { runConnect(keepSession = true) }
-            }
+            // The tunnel's own interface is a "new network" too. Rebuilding on
+            // it would tear the tunnel down, bring it back up, see the same
+            // event again and repeat for as long as the phone is on.
+            if (isVpn(network)) return
+
+            val previous = sessionNetwork
+            sessionNetwork = network
+            if (previous == null || previous == network) return
+            if (_state.value.phase != Phase.UP) return
+
+            log("网络已切换，重建隧道", warn = true)
+            viewModelScope.launch { runConnect(keepSession = true) }
         }
+
+        private fun isVpn(network: Network): Boolean =
+            connectivity?.getNetworkCapabilities(network)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ?: false
     }
 
     init {
@@ -146,7 +167,9 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
 
     fun connect() {
         if (_state.value.busy || _state.value.phase == Phase.UP) return
-        backend = if (_state.value.engine == Engine.KERNEL) kernel else warp
+        activeEngine = _state.value.engine
+        backend = if (activeEngine == Engine.KERNEL) kernel else warp
+        _state.update { it.copy(engineName = backend.engineName) }
         attemptJob = viewModelScope.launch { runConnect() }
     }
 
@@ -175,7 +198,11 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
 
         var account: WarpAccount = _state.value.account ?: registerIdentity() ?: return
 
-        val paths = planPaths(_state.value.endpointHost)
+        val allPaths = planPaths(_state.value.endpointHost)
+        // The kernel owns port fallback inside mihomo; restarting it once per
+        // port would tear the interface down ten times for nothing.
+        val paths = if (activeEngine == Engine.KERNEL) allPaths.take(1) else allPaths
+        val waitMillis = if (activeEngine == Engine.KERNEL) KERNEL_READY_WAIT else WARP_READY_WAIT
         var switchedIdentity = false
         var attempt = 0
 
@@ -194,7 +221,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                 continue
             }
 
-            if (awaitHandshake()) {
+            if (awaitHandshake(waitMillis)) {
                 store.setLastPath(host, port)
                 log("握手成功 · $host:$port")
                 _state.update { it.copy(connectedPath = "$host:$port") }
@@ -207,7 +234,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
             delay(backoff(attempt))
 
             // One more identity is cheaper than another round of dead ports.
-            if (!switchedIdentity && attempt >= paths.size / 2) {
+            if (activeEngine == Engine.WARP && !switchedIdentity && attempt >= paths.size / 2) {
                 val next = store.rotate(account)
                 if (next != null) {
                     switchedIdentity = true
@@ -218,21 +245,37 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        val message = "端口与接入点都试过了，未建立隧道"
+        val message = backend.failureReason()
+            ?: if (activeEngine == Engine.KERNEL) "内核没有应答，检查 VPN 授权后重试"
+            else "端口与接入点都试过了，未建立隧道"
         _state.update { it.copy(phase = Phase.ERROR, busy = false, progress = null, error = message) }
         log(message, warn = true)
     }
 
-    /** Polls the backend for a completed handshake; 6 s is well past one RTT budget. */
-    private suspend fun awaitHandshake(): Boolean {
-        repeat(15) {
+    /**
+     * Polls until the engine proves it carries traffic. Six seconds is well past
+     * one WARP round trip; the kernel gets longer because its first start also
+     * parses a config and spins up listeners, and a premature "down" there
+     * restarts the whole interface.
+     */
+    private suspend fun awaitHandshake(waitMillis: Long): Boolean {
+        val rounds = (waitMillis / 400).toInt()
+        repeat(rounds) {
             delay(400)
             // ready() may hit the core's loopback controller, so it must not run
             // on the main dispatcher.
             val alive = withContext(Dispatchers.IO) { backend.ready() }
             if (alive) return true
+            // A hard failure (no consent, config refused) never becomes ready;
+            // waiting out the budget would only delay the explanation.
+            if (backend.failureReason() != null) return false
         }
         return false
+    }
+
+    private companion object {
+        const val WARP_READY_WAIT = 6_000L
+        const val KERNEL_READY_WAIT = 20_000L
     }
 
     private fun backoff(attempt: Int): Long = (attempt * 400L).coerceAtMost(2_000L)
@@ -403,6 +446,8 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- backend
 
     private fun onBackendState(backendState: Tunnel.State) {
+        // Only the WireGuard engine has a VpnService whose state we own.
+        if (activeEngine != Engine.WARP) return
         when (backendState) {
             Tunnel.State.UP -> if (_state.value.phase != Phase.UP && !_state.value.busy) markUp()
             Tunnel.State.DOWN -> if (_state.value.phase == Phase.UP ||

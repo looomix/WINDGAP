@@ -34,6 +34,9 @@ class KernelBackend(context: Context) : TunnelBackend {
     }
 
     override suspend fun down() {
+        // Nothing to stop: starting the service just to tell it to quit would
+        // spin up a foreground notification for a tunnel that never existed.
+        if (!KernelVpnService.running) return
         val intent = Intent(appContext, KernelVpnService::class.java).apply {
             action = KernelVpnService.ACTION_DISCONNECT
         }
@@ -57,6 +60,8 @@ class KernelBackend(context: Context) : TunnelBackend {
 
     override fun ready(): Boolean =
         KernelVpnService.running && get("/version") != null
+
+    override fun failureReason(): String? = KernelVpnService.lastError
 
     private fun get(path: String): String? = runCatching {
         val url = URL("http://127.0.0.1:${KernelConfig.CONTROLLER_PORT}$path")

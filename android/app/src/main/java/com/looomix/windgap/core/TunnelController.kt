@@ -36,7 +36,7 @@ class TunnelController(
         }
     }
 
-    override val engineName: String = "WireGuard (WARP)"
+    override val engineName: String = "WARP 直连（官方 WireGuard）"
 
     override suspend fun up(account: WarpAccount, host: String, port: Int) {
         val config = Config.parse(BufferedReader(StringReader(WgConfig.build(account, host, port))))

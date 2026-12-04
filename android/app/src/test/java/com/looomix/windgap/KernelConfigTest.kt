@@ -64,17 +64,6 @@ class KernelConfigTest {
     }
 
     @Test
-    fun redactionHidesTheDeviceKey() {
-        val cfg = build()
-        assertTrue(cfg.contains("private-key: $key"))
-        val redacted = KernelConfig.redact(cfg)
-        assertFalse(redacted.contains(key))
-        assertTrue(redacted.contains("private-key: <redacted>"))
-        // Everything else survives, so a pasted log still shows the endpoint.
-        assertTrue(redacted.contains("server: 162.159.192.1"))
-    }
-
-    @Test
     fun anUnopenedDescriptorIsRejected() {
         val thrown = runCatching { build(fd = 0) }.exceptionOrNull()
         assertTrue(thrown is IllegalArgumentException)

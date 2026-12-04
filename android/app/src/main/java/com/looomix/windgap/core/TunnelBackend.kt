@@ -25,6 +25,13 @@ interface TunnelBackend {
 
     /** Short engine name for the about card. */
     val engineName: String
+
+    /**
+     * Why the last attempt failed, when the engine knows something the caller
+     * cannot see — a missing VPN grant, a core that refused its config. Null
+     * when there is nothing to add beyond "no answer".
+     */
+    fun failureReason(): String? = null
 }
 
 /** Chooses the engine for the next connection attempt. */

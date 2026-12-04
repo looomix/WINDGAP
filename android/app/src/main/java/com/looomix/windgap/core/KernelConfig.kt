@@ -70,7 +70,7 @@ object KernelConfig {
             appendLine()
             appendLine("dns:")
             appendLine("  enable: true")
-            appendLine("  listen: 127.0.0.1:1053")
+            appendLine("  listen: 0.0.0.0:1053")
             appendLine("  ipv6: false")
             appendLine("  enhanced-mode: fake-ip")
             appendLine("  fake-ip-range: 198.18.0.1/16")
@@ -121,10 +121,4 @@ object KernelConfig {
         }
         add("MATCH,PROXY")
     }
-
-    /** The config with the device key masked, safe for the log ring. */
-    fun redact(config: String): String =
-        config.replace(KEY_LINE, "    private-key: <redacted>")
-
-    private val KEY_LINE = Regex("(?m)^\\s*private-key:\\s*.*$")
 }
