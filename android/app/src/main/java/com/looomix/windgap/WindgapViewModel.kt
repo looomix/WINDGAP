@@ -59,8 +59,10 @@ data class UiState(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val busy: Boolean = false,
     val error: String? = null,
-    /** "第 2/8 次 · 162.159.192.1:500" while a connect is walking candidates. */
+    /** "第 3/10 次 · 162.159.192.1:500" while a connect is walking candidates. */
     val progress: String? = null,
+    /** Endpoint:port that actually answered, shown in the session card. */
+    val connectedPath: String? = null,
     val identities: Int = 0,
 )
 
@@ -168,6 +170,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
             if (awaitHandshake()) {
                 store.setLastPath(host, port)
                 log("握手成功 · $host:$port")
+                _state.update { it.copy(connectedPath = "$host:$port") }
                 markUp(started)
                 return
             }
@@ -265,6 +268,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                     txBytes = 0,
                     identities = 0,
                     progress = null,
+                    connectedPath = null,
                 )
             }
             log("已清除本地身份，下次连接会注册新设备")
@@ -322,6 +326,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                 exitIp = null,
                 exitCountry = null,
                 progress = null,
+                connectedPath = null,
             )
         }
         log(note)
