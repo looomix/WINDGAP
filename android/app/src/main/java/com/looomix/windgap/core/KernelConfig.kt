@@ -384,6 +384,13 @@ object KernelConfig {
         appendLine("    sni: ${if (h2) MASQUE_H2_SNI else MasqueAccount.SNI}")
         appendLine("    udp: true")
         appendLine("    mtu: 1280")
+        // The default stack for a masque outbound is mipstack, and it took the
+        // :core process down on a real phone a second after start. gVisor is
+        // already compiled in for the TUN device and is the stack that has been
+        // running in production here, so pin it instead of trusting the default.
+        // Note the mapping form: a scalar would not decode into IPStackOption.
+        appendLine("    ip-stack:")
+        appendLine("      mode: gvisor")
         // BBR keeps the tunnel usable on lossy mobile links; the default cubic
         // collapses as soon as one packet goes missing, which on LTE is often.
         appendLine("    congestion-controller: bbr")

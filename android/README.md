@@ -33,7 +33,7 @@
 | | 桌面版 | Android 版 |
 | --- | --- | --- |
 | 隧道 | mihomo 内核（AWG / MASQUE / Psiphon / VPN Gate / 分流 / TUN） | 两套引擎：WARP 直连（WireGuard 库）／内核模式（内置 mihomo） |
-| 接入点 | 节点表，六种传输 | 6 个 WARP 接入点；WireGuard 与 AWG 可选，MASQUE 系开发中 |
+| 接入点 | 节点表，六种传输 | 6 个 WARP 接入点；六种传输全部可选（MASQUE 系走内核，套娃走桥） |
 | 分流规则 | 支持 | 内核模式支持（全局 / 绕过大陆，私有网段始终直连） |
 | 按应用分流 | 支持 | 支持（`VpnService` 白/黑名单，内核模式生效） |
 | 测速选路 | 支持 | 支持，设置页一键选最快 |
@@ -59,6 +59,20 @@ WARP 直连引擎只走一条闭环：轻、省电、默认。内核模式把 mi
 
 出口 IP 在两张引擎下都是真实值：内核模式经内核的混合端口（`127.0.0.1:7890` 或自定义）发起
 `cdn-cgi/trace`，直连模式因为应用本身在隧道内，直接请求即可。
+
+### 1.5.2：内核一启动就死，套娃 26 秒超时
+
+1. **MASQUE 出站换了用户态栈**。mihomo 的 masque 默认用 mips（`metacubex/mipstack`），真机上内核启动约一秒后
+   进程就消失，UI 只能读到「内核进程被系统回收」——原因跟着进程一起没了：Go 侧日志只存在内存环形缓冲里。
+   现在 masque 出站显式写 `ip-stack: {mode: gvisor}`（必须是映射写法，标量不会被 `IPStackOption` 接受；
+   gVisor 本来就是 TUN 在用的栈，编译时已带 `with_gvisor`）。宿主机用同一份配置验过 h3 与 h2 都能拿到 `warp=on`。
+2. **内核日志落盘**。桥把 mihomo 的每一行日志同步写到 `files/core.log`，进程被杀也留得下最后几十行；
+   `Wgbridge.start()` 外面包了 `recover`，解析阶段的 panic 转成正常错误返回并写明原因，UI 不再只看到「被回收」。
+3. **套娃等满 60 秒**。真机上 MASQUE in MASQUE 在 25 秒被判死，两层 QUIC 握手在移动网络上根本来不及。
+   现在桥会依次打 `dialing outer` / `both layers established, probing` / `up (echo answered)`，
+   套娃模式失败也不再套用「内核已启动但没有一条线路完成握手」的说法。
+4. **旧密钥一次性清理**。1.5.0 及更早注册的 MASQUE 设备用的就是那份缺少曲线参数的密钥，永远连不上；
+   升级后首次启动按 `masque_key_format` 丢弃一次，下次连接自动重新注册。
 
 ### 1.5.1：真机上的两个硬故障
 

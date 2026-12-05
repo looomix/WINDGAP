@@ -178,6 +178,7 @@ class KernelVpnService : VpnService() {
                 val innerV4 = nestInner.addressV4.substringBefore('/').ifBlank { "172.16.0.2" }
                 val outerV4 = outer.addressV4.substringBefore('/').ifBlank { "172.16.0.2" }
                 runCatching { File(filesDir, "core.log").writeText("") }
+                runCatching { Wgbridge.setLogFile(File(filesDir, "core.log").absolutePath) }
                 try {
                     Wgbridge.startMasqueNestLayers(
                         outer.privateKeyDer,
@@ -223,6 +224,9 @@ class KernelVpnService : VpnService() {
             runCatching { File(filesDir, "core.log").writeText("") }
 
             writeConfigSummary(config, options)
+            // If the core panics, the process dies and its in-memory log goes
+            // with it; mirror to a file so the next launch can say why.
+            runCatching { Wgbridge.setLogFile(File(filesDir, "core.log").absolutePath) }
             try {
                 Wgbridge.start(config.toByteArray())
                 started = true

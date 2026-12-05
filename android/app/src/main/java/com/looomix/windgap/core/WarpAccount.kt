@@ -181,6 +181,20 @@ class AccountStore(context: Context) {
         else prefs.edit().putString(KEY_MASQUE, value.toJson().toString()).apply()
     }
 
+    /**
+     * Enrolments made before 1.5.1 carry a broken SEC1 (Conscrypt omitted the
+     * curve, so the core rejected it). They can never connect again, so drop
+     * them once and let the next connect register fresh devices.
+     */
+    fun dropLegacyMasqueKeys() {
+        if (prefs.getInt(KEY_MASQUE_FORMAT, 1) >= 2) return
+        prefs.edit()
+            .remove(KEY_MASQUE)
+            .remove(KEY_MASQUE_INNER)
+            .putInt(KEY_MASQUE_FORMAT, 2)
+            .apply()
+    }
+
     /** The second MASQUE enrolment: the inner layer of MASQUE in MASQUE. */
     fun masqueInner(): MasqueAccount? =
         prefs.getString(KEY_MASQUE_INNER, null)?.let { MasqueAccount.fromJson(org.json.JSONObject(it)) }
@@ -323,6 +337,7 @@ class AccountStore(context: Context) {
         const val KEY_DNS_LEAK = "dns_leak"
         const val KEY_INNER = "inner_device"
         const val KEY_MASQUE_INNER = "masque_inner_device"
+        private const val KEY_MASQUE_FORMAT = "masque_key_format"
         const val KEY_APP_SPLIT = "app_split"
         const val KEY_SPLIT_APPS = "split_apps"
         const val KEY_PROXY_DOMAINS = "proxy_domains"

@@ -472,6 +472,7 @@ func StartMasqueNest(cfg NestConfig, tunFd int) error {
 	}
 
 	go func() {
+		logf("nest: dialing outer %s", cfg.OuterEndpoint)
 		tun, err := DialNest(ctx, cfg)
 		if err != nil {
 			nestMu.Lock()
@@ -483,6 +484,7 @@ func StartMasqueNest(cfg NestConfig, tunFd int) error {
 		nestMu.Lock()
 		nestTunnel = tun
 		nestMu.Unlock()
+		logf("nest: both layers established, probing")
 
 		// An ICMP echo decides whether it is really up: two handshakes can
 		// finish while nothing is forwarded.
@@ -501,7 +503,7 @@ func StartMasqueNest(cfg NestConfig, tunFd int) error {
 		nestMu.Lock()
 		nestState = nestUp
 		nestMu.Unlock()
-		logf("masque-nest: up (echo answered)")
+		logf("nest: up (echo answered)")
 
 		if err := tun.pump(ctx, tunFd); err != nil {
 			logf("masque-nest: pump stopped: %v", err)

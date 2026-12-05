@@ -189,6 +189,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        store.dropLegacyMasqueKeys()
         val account = store.load()
         _state.update {
             it.copy(
@@ -291,16 +292,23 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         // url-test group picks the live one). Restarting the core per port would
         // tear the interface down four times for nothing.
         val paths = if (activeEngine == Engine.KERNEL) allPaths.take(1) else allPaths
-        val waitMillis = if (activeEngine == Engine.KERNEL) KERNEL_READY_WAIT else WARP_READY_WAIT
+        val waitMillis = when {
+            // The nest dials two edges and waits for an echo before it reports
+            // up; 25 s was cutting it off mid-handshake on mobile networks.
+            store.transport() == KernelTransport.MASQUE_MM -> MM_NEST_READY_WAIT
+            activeEngine == Engine.KERNEL -> KERNEL_READY_WAIT
+            else -> WARP_READY_WAIT
+        }
         var switchedIdentity = false
         var attempt = 0
 
         while (attempt < paths.size) {
             val (host, port) = paths[attempt]
             attempt++
-            val label = "第 $attempt/${paths.size} 次 · $host:$port"
+            val nest = store.transport() == KernelTransport.MASQUE_MM
+            val label = if (nest) "第 $attempt/${paths.size} 次 · 双层隧道" else "第 $attempt/${paths.size} 次 · $host:$port"
             _state.update { it.copy(progress = label) }
-            log("正在接入 $host:$port")
+            log(if (nest) "正在建立双层隧道" else "正在接入 $host:$port")
 
             val up = runCatching { withContext(Dispatchers.IO) { backend.up(account, host, port) } }
             if (up.isFailure) {
@@ -339,7 +347,9 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
 
         runCatching { withContext(Dispatchers.IO) { backend.down() } }
         val message = backend.failureReason()
-            ?: if (activeEngine == Engine.KERNEL) {
+            ?: if (store.transport() == KernelTransport.MASQUE_MM) {
+                "双层隧道未在 ${MM_NEST_READY_WAIT / 1000} 秒内建立：外层或内层握手失败"
+            } else if (activeEngine == Engine.KERNEL) {
                 "内核已启动，但没有一条线路完成握手：当前网络可能封了 WARP 的 UDP 端口"
             } else {
                 "端口与接入点都试过了，未建立隧道"
@@ -410,6 +420,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val WARP_READY_WAIT = 6_000L
         const val KERNEL_READY_WAIT = 25_000L
+        const val MM_NEST_READY_WAIT = 60_000L
         const val SERIES_POINTS = 60
     }
 

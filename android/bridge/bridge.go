@@ -11,6 +11,8 @@
 package wgbridge
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"sync"
 
@@ -26,11 +28,21 @@ var (
 	logMu      sync.Mutex
 	logBuffer  []string
 	logStarted bool
+	logPath    string
+	logFile    *os.File
 )
 
 // capture subscribes to the core logger once, keeping the newest lines in a
 // small ring buffer so the Android side can read back what happened during
 // start (mihomo logs TUN failures without failing hub.Parse).
+// SetLogFile mirrors the core log to a file, so a crash that takes the
+// process down still leaves the last lines behind for the next launch.
+func SetLogFile(path string) {
+	logMu.Lock()
+	logPath = path
+	logMu.Unlock()
+}
+
 func capture() {
 	logMu.Lock()
 	defer logMu.Unlock()
@@ -38,11 +50,19 @@ func capture() {
 		return
 	}
 	logStarted = true
+	if logPath != "" {
+		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+			logFile = f
+		}
+	}
 	ch := log.Subscribe()
 	go func() {
 		for e := range ch {
 			line := e.LogLevel.String() + " " + e.Payload
 			logMu.Lock()
+			if logFile != nil {
+				logFile.WriteString(line + "\n")
+			}
 			if len(logBuffer) == logLimit {
 				logBuffer = append(logBuffer[:0], logBuffer[1:]...)
 			}
@@ -55,9 +75,23 @@ func capture() {
 // Start parses and applies a complete mihomo config. The caller is expected to
 // have already created the TUN device and put its descriptor in
 // tun.file-descriptor; mihomo then owns the stack on that descriptor.
-func Start(config []byte) error {
+func Start(config []byte) (err error) {
 	capture()
-	return hub.Parse(config)
+	logf("start: %d bytes of config", len(config))
+	// A panic in the parser would otherwise take the whole :core process down
+	// and read to the UI as "the system reclaimed the kernel" with no reason.
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("内核构建失败：%v", r)
+			logf("start: panic %v", r)
+		}
+	}()
+	if err = hub.Parse(config); err != nil {
+		logf("start: refused: %v", err)
+		return err
+	}
+	logf("start: core running")
+	return nil
 }
 
 // Stop tears the whole core down: listeners, TUN, outbounds, statistics.

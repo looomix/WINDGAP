@@ -115,6 +115,9 @@ class KernelConfigTest {
         assertTrue(cfg.contains("private-key: ${masque.privateKeyDer}"))
         assertTrue(cfg.contains("public-key: ${masque.peerPublicKeyDer}"))
         assertTrue(cfg.contains("sni: ${MasqueAccount.SNI}"))
+        // mipstack (the default) killed the :core process on a real phone;
+        // gVisor is already in the build for the TUN.
+        assertTrue(cfg.contains("ip-stack:\n      mode: gvisor"))
         // MASQUE terminates on 443; the WireGuard port sweep is meaningless here.
         assertFalse("WireGuard outbounds leaked into a MASQUE run", cfg.contains("type: wireguard"))
         assertFalse(cfg.contains("port: 2408"))
