@@ -57,6 +57,7 @@ class KernelBackend(context: Context) : TunnelBackend {
 
     /** Sum of the core's own counters: every connection it has carried. */
     override fun statistics(): Pair<Long, Long>? = runCatching {
+        if (AccountStore(appContext).transport() == KernelTransport.MASQUE_MM) return null
         val body = get("/connections") ?: return null
         val up = Regex("\"uploadTotal\":(\\d+)").find(body)?.groupValues?.get(1)?.toLongOrNull()
         val down = Regex("\"downloadTotal\":(\\d+)").find(body)?.groupValues?.get(1)?.toLongOrNull()
@@ -94,6 +95,9 @@ class KernelBackend(context: Context) : TunnelBackend {
      * exact wrong answer the previous build printed in kernel mode.
      */
     override fun exitInfo(): ExitInfo? = runCatching {
+        // The nest has no mixed port to route a trace request through, so a
+        // direct request would only report the carrier address.
+        if (AccountStore(appContext).transport() == KernelTransport.MASQUE_MM) return null
         val port = coreProxyPort()
         val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
         val conn = (URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy)
@@ -117,8 +121,14 @@ class KernelBackend(context: Context) : TunnelBackend {
         ExitInfo(ip, map["loc"])
     }.getOrNull()
 
-    override fun failureReason(): String? =
-        CoreState.read(appContext).error ?: Wgbridge.masqueNestError().ifBlank { null }
+    override fun failureReason(): String? {
+        val snap = CoreState.read(appContext)
+        if (snap.error != null) return snap.error
+        // Only meaningful while the nest transport is selected: a stale message
+        // from a previous attempt must not fail a later WireGuard run.
+        if (AccountStore(appContext).transport() != KernelTransport.MASQUE_MM) return null
+        return Wgbridge.masqueNestError().ifBlank { null }
+    }
 
     /** The mixed port the core was started with, read from its own config file. */
     private fun coreProxyPort(): Int = runCatching {

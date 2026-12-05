@@ -36,7 +36,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.looomix.windgap.Phase
-import com.looomix.windgap.Transport
 import com.looomix.windgap.UiState
 import com.looomix.windgap.core.Endpoints
 import com.looomix.windgap.core.Engine
@@ -222,7 +221,7 @@ private fun TransportPicker(state: UiState, onPick: (KernelTransport) -> Unit) {
         KernelTransport.AWG to "内核 · 抗识别",
         KernelTransport.GOOL to "内核 · 两跳套娃",
         KernelTransport.MASQUE to "内核 · HTTP/3 证书",
-        KernelTransport.MASQUE_H2 to "内核 · HTTP/2 扫描候选",
+        KernelTransport.MASQUE_H2 to "内核 · TCP，抗封 UDP",
         KernelTransport.MASQUE_MM to "桥接 · 隧道套隧道",
     )
     val pending = emptyList<Pair<String, String>>()

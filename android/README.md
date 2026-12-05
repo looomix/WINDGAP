@@ -60,6 +60,29 @@ WARP 直连引擎只走一条闭环：轻、省电、默认。内核模式把 mi
 出口 IP 在两张引擎下都是真实值：内核模式经内核的混合端口（`127.0.0.1:7890` 或自定义）发起
 `cdn-cgi/trace`，直连模式因为应用本身在隧道内，直接请求即可。
 
+### 1.5.0：MASQUE H2 真的通了，六项全部可用
+
+上一版把 H2 判成「Cloudflare 边缘不提供 h2」，结论错了——错的不是协议，是 **SNI**。
+HTTP/2 监听器不住在 consumer 那套凭证后面，它认的是零信任那一个：
+
+```text
+openssl s_client -connect 162.159.198.2:443 \
+  -servername zt-masque.cloudflareclient.com -alpn h2
+→ ALPN protocol: h2
+```
+
+换这个 SNI 之后，mihomo 的 `network: h2` 出站用真 WARP 设备连上去，`cdn-cgi/trace` 连续三次
+返回 `ip=104.28.208.150 warp=on`。8443 也是同一个监听器，所以候选边扩成
+「4 个地址 × 443/8443」，仍然交给 url-test 选活的。这条线索来自你给的 Warp-Masque 仓库
+（`sni_candidates` 里有 `zt-masque.cloudflareclient.com`），它的 `h2_ports` 也印证了 443 之外还有 8443。
+
+同时做了一轮代码体检：
+
+- 删掉未使用的 `Transport` 数据类与 `SectionLabel` 组件；
+- `KernelBackend` 在套娃模式下不再去问内核控制器（`ready` / `exitInfo` / `statistics`），
+  失败原因也只在套娃模式下读桥的错误，避免上一次套娃的报错把后来的 WireGuard 连接直接判死；
+- H2 的测试补上三条硬断言：SNI 必须是零信任那个、必须同时扫 443 与 8443、不许出现 `network: h3`。
+
 ### 1.4.9：MASQUE in MASQUE 真正落地
 
 协议下拉里的第六项「MASQUE in MASQ」不再写「开发中」。它是唯一一条绕过内核的传输：

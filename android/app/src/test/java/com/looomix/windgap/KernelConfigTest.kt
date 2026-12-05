@@ -237,4 +237,20 @@ class KernelConfigTest {
     fun masqueInMasqueIsNotKernelConfig() {
         build(options = KernelOptions(transport = KernelTransport.MASQUE_MM, masque = masque))
     }
+
+    /**
+     * The HTTP/2 listener authenticates on its own SNI, and the sweep has to
+     * cover the alternate TLS port as well: a network that drops 443/UDP is
+     * exactly the case this transport exists for.
+     */
+    @Test
+    fun masqueH2UsesTheZeroTrustSniAndSweepsBothTlsPorts() {
+        val cfg = build(options = KernelOptions(transport = KernelTransport.MASQUE_H2, masque = masque))
+        assertEquals(KernelConfig.MASQUE_H2_CANDIDATES.size, Regex("network: h2").findAll(cfg).count())
+        assertTrue(cfg.contains("sni: ${KernelConfig.MASQUE_H2_SNI}"))
+        assertFalse("h2 must not reuse the h3 SNI", cfg.contains("sni: ${MasqueAccount.SNI}"))
+        assertTrue(cfg.contains("port: 8443"))
+        assertTrue(cfg.contains("port: 443"))
+        assertFalse(cfg.contains("network: h3"))
+    }
 }

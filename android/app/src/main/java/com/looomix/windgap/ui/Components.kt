@@ -304,17 +304,6 @@ fun BrandMark(size: Int = 22, modifier: Modifier = Modifier) {
     }
 }
 
-@Composable
-fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
-        color = LocalPalette.current.faint,
-        fontSize = 10.sp,
-        modifier = modifier,
-    )
-}
-
 /** A square-ish metric tile: label, big value, optional unit. */
 @Composable
 fun StatCard(

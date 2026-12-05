@@ -61,9 +61,6 @@ enum class Phase { DOWN, CONNECTING, UP, ERROR }
 
 data class LogLine(val at: String, val text: String, val warn: Boolean = false)
 
-/** One row of the transport list on the home page. */
-data class Transport(val name: String, val available: Boolean, val note: String)
-
 data class UiState(
     val phase: Phase = Phase.DOWN,
     val account: WarpAccount? = null,
@@ -484,7 +481,12 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
             store.setEngine(engine)
         }
         _state.update { it.copy(kernelTransport = value, engine = store.engine()) }
-        log("传输协议改为「${value.label}」${if (engine == Engine.KERNEL) "，走内核" else "，走直连"}，下次连接生效")
+        val path = when (value) {
+            KernelTransport.WIREGUARD -> "，走直连"
+            KernelTransport.MASQUE_MM -> "，走桥接双层隧道"
+            else -> "，走内核"
+        }
+        log("传输协议改为「${value.label}」$path，下次连接生效")
     }
 
     fun setCustomDns(value: String) {

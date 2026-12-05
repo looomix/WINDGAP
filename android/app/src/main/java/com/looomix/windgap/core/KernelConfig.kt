@@ -136,17 +136,26 @@ object KernelConfig {
     val DEFAULT_DNS = listOf("1.1.1.1", "1.0.0.1")
 
     /**
-     * Anycast addresses that have answered MASQUE at some point: the h3 pair
-     * first, then the wider blocks Cloudflare advertises for the HTTP/2
-     * listener. Sweeping is cheap — one handshake each, decided by url-test.
+     * The HTTP/2 listener is a different service from the QUIC one: it answers
+     * on `zt-masque.cloudflareclient.com`, not on the consumer SNI. Verified
+     * against a real WARP enrolment: 162.159.198.2:443 negotiates ALPN h2 and
+     * returns `warp=on` through mihomo's `network: h2` outbound.
+     */
+    const val MASQUE_H2_SNI = "zt-masque.cloudflareclient.com"
+
+    /**
+     * Edges and ports that have answered h2. 8443 is served by the same
+     * listener, which matters on networks that drop 443/UDP but allow the
+     * alternate TLS port. Sweeping is cheap — one handshake each, decided by
+     * url-test.
      */
     val MASQUE_H2_CANDIDATES = listOf(
-        "162.159.198.1",
-        "162.159.198.2",
-        "162.159.199.1",
-        "162.159.199.2",
-        "162.159.195.1",
-        "162.159.192.1",
+        "162.159.198.2" to 443,
+        "162.159.198.1" to 443,
+        "162.159.199.1" to 443,
+        "162.159.199.2" to 443,
+        "162.159.198.2" to 8443,
+        "162.159.199.1" to 8443,
     )
 
     /** Default mixed port; the settings page may move it. */
@@ -222,8 +231,15 @@ object KernelConfig {
                         // One outbound per candidate edge, all sharing the same
                         // credential: h2 is served by a different anycast set
                         // than h3, and which address answers varies by network.
-                        MASQUE_H2_CANDIDATES.mapIndexed { index, address ->
-                            writeMasque(masque, options, address = address, h2 = true, name = "warp-h2-$index")
+                        MASQUE_H2_CANDIDATES.mapIndexed { index, (address, port) ->
+                            writeMasque(
+                                masque,
+                                options,
+                                address = address,
+                                port = port,
+                                h2 = true,
+                                name = "warp-h2-$index",
+                            )
                         }
                     } else {
                         listOf(writeMasque(masque, options))
@@ -344,15 +360,14 @@ object KernelConfig {
      * The MASQUE outbound. The endpoint is an address on the edge's MASQUE pool
      * (not the WireGuard one), TLS is authenticated with the enrolled ECDSA
      * certificate, and the interface addresses come from that enrolment — a
-     * WireGuard identity has none of these. Only HTTP/3 is emitted: Cloudflare's
-     * HTTP/2 listener is not reachable from the networks this app targets, and
-     * shipping an option that never completes a handshake is worse than leaving
-     * it out.
+     * WireGuard identity has none of these. `network: h2` switches the tunnel
+     * to the HTTP/2 listener, which lives behind a different SNI.
      */
     private fun StringBuilder.writeMasque(
         masque: MasqueAccount,
         options: KernelOptions,
         address: String = masque.endpoint,
+        port: Int = 443,
         h2: Boolean = false,
         name: String = "warp-masque",
     ): String {
@@ -361,14 +376,17 @@ object KernelConfig {
         appendLine("    type: masque")
         appendLine("    server: $address")
         if (h2) appendLine("    network: h2")
-        appendLine("    port: 443")
+        appendLine("    port: $port")
         appendLine("    private-key: ${masque.privateKeyDer}")
         appendLine("    public-key: ${masque.peerPublicKeyDer}")
         appendLine("    ip: ${masque.addressV4.substringBefore('/').ifBlank { "172.16.0.2" }}")
         if (options.ipv6 && v6 != null) appendLine("    ipv6: $v6")
-        appendLine("    sni: ${MasqueAccount.SNI}")
+        appendLine("    sni: ${if (h2) MASQUE_H2_SNI else MasqueAccount.SNI}")
         appendLine("    udp: true")
         appendLine("    mtu: 1280")
+        // BBR keeps the tunnel usable on lossy mobile links; the default cubic
+        // collapses as soon as one packet goes missing, which on LTE is often.
+        appendLine("    congestion-controller: bbr")
         appendLine("    remote-dns-resolve: true")
         appendLine("    dns:")
         appendLine("      - 1.1.1.1")
