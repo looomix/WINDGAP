@@ -62,6 +62,10 @@ class WarpRegistrarTest {
         assertEquals("2606:4700:110:8e1f:c07:2518:befb:5c19", a.addressV6)
         assertEquals("0696bfda-0088-4c12-82b7-30e1da398943", a.accountId)
         assertEquals("priv", a.privateKey)
+        // The reply's endpoint is preferred over the hard-coded default; the
+        // ":0" port on v4 is Cloudflare's "use the default port" marker.
+        assertEquals("162.159.192.5", a.endpointHost)
+        assertEquals(listOf(2408, 500), a.endpointPorts)
     }
 
     @Test

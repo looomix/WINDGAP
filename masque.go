@@ -181,6 +181,12 @@ type masqueRegResp struct {
 	Config struct {
 		Peers []struct {
 			PublicKey string `json:"public_key"`
+			Endpoint  struct {
+				V4    string `json:"v4"`
+				V6    string `json:"v6"`
+				Host  string `json:"host"`
+				Ports []int  `json:"ports"`
+			} `json:"endpoint"`
 		} `json:"peers"`
 		Interface struct {
 			Addresses struct {
@@ -255,6 +261,7 @@ func registerMasque(ctx context.Context, client *http.Client) (*masqueAccount, e
 	if len(enrolled.Config.Peers) == 0 || enrolled.Config.Peers[0].PublicKey == "" {
 		return nil, fmt.Errorf("masque enrol response missing peer public key")
 	}
+	ep := enrolled.Config.Peers[0].Endpoint
 	return &masqueAccount{
 		ID:            first.ID,
 		Token:         first.Token,
@@ -262,6 +269,10 @@ func registerMasque(ctx context.Context, client *http.Client) (*masqueAccount, e
 		PeerPublicKey: enrolled.Config.Peers[0].PublicKey,
 		IPv4:          enrolled.Config.Interface.Addresses.V4,
 		IPv6:          enrolled.Config.Interface.Addresses.V6,
+		EndpointV4:    ep.V4,
+		EndpointV6:    ep.V6,
+		EndpointHost:  ep.Host,
+		EndpointPorts: ep.Ports,
 	}, nil
 }
 

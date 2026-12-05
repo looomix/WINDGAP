@@ -113,6 +113,19 @@ object WarpRegistrar {
             throw IllegalStateException("服务端公钥不是 WARP 的，已中止连接（可能的中间人）：$peerKey")
         }
 
+        // The reply names this device's own endpoint (anycast host:port) and the
+        // ports it may dial. Prefer what it said over the built-in sweep, so an
+        // edge change is followed automatically instead of by hard-coded lists.
+        val endpoint = peer.optJSONObject("endpoint")
+        val endpointV4 = endpoint?.optString("v4").orEmpty()
+        val endpointName = endpoint?.optString("host").orEmpty()
+        val ports = endpoint?.optJSONArray("ports")?.ints().orEmpty()
+
+        // v4 is an IP literal (no DNS round-trip); the host name is the fallback.
+        val resolvedHost = Endpoints.hostOnly(endpointV4)
+            ?: Endpoints.hostOnly(endpointName)
+            ?: endpointHost
+
         return WarpAccount(
             privateKey = privateKey,
             publicKey = publicKey,
@@ -120,7 +133,8 @@ object WarpRegistrar {
             addressV4 = addresses.optString("v4").ifBlank { "172.16.0.2" },
             addressV6 = addresses.optString("v6"),
             accountId = node.optString("id").ifBlank { node.optJSONObject("account")?.optString("id").orEmpty() },
-            endpointHost = endpointHost,
+            endpointHost = resolvedHost,
+            endpointPorts = ports,
         )
     }
 

@@ -80,6 +80,27 @@ object Endpoints {
         return host to port
     }
 
+    /**
+     * Host part of "1.2.3.4:port" / "host:port" / "[v6]:port" / bare v6, without
+     * validating the port. Cloudflare's `endpoint.v4` sometimes ends in `:0`
+     * ("use the default port"), which [parseHostPort] rejects — this keeps the
+     * address and lets the caller apply its own default port.
+     */
+    fun hostOnly(input: String): String? {
+        val text = input.trim()
+        if (text.isEmpty()) return null
+        if (text.startsWith("[")) {
+            val end = text.indexOf(']')
+            if (end <= 0) return null
+            return text.substring(1, end).ifBlank { null }
+        }
+        return when (text.count { it == ':' }) {
+            0 -> text
+            1 -> text.substringBefore(':').ifBlank { null }
+            else -> text // bare IPv6 literal
+        }
+    }
+
     /** Seconds as m:ss, hours as h:mm:ss — the same shapes the desktop clock uses. */
     fun clock(seconds: Long): String {
         val s = seconds.coerceAtLeast(0)

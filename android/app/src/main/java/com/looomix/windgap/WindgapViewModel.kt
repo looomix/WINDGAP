@@ -319,10 +319,10 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             if (awaitHandshake(waitMillis)) {
-                store.setLastPath(host, port)
-                log("出口已确认 · $host:$port")
+                if (!nest) store.setLastPath(host, port)
+                log(if (nest) "双层隧道已建立" else "出口已确认 · $host:$port")
                 _state.update {
-                    it.copy(connectedPath = "$host:$port", latencyMs = backend.latencyMs())
+                    it.copy(connectedPath = if (nest) "双层隧道" else "$host:$port", latencyMs = backend.latencyMs())
                 }
                 markUp(started)
                 return
@@ -433,7 +433,8 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     /** The pinned port, then the rest of the WARP set in their usual order. */
     internal fun orderedPorts(): List<Int> {
         val pinned = _state.value.port
-        return listOf(pinned) + Endpoints.ports.filter { it != pinned }
+        val ports = _state.value.account?.ports ?: Endpoints.ports
+        return listOf(pinned) + ports.filter { it != pinned }
     }
 
     /**
@@ -862,11 +863,23 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun fetchExit() {
         exitJob?.cancel()
+        // The nest transport has no proxy port to route a trace through, so
+        // there is nothing honest to show — and a direct request would report
+        // the carrier address.
+        if (store.transport() == KernelTransport.MASQUE_MM) {
+            log("套娃隧道已建立（不显示出口 IP）")
+            return
+        }
+        // The kernel engine keeps this app outside the tunnel, so a *direct*
+        // trace is always the carrier, never the tunnel exit. Only the direct
+        // WireGuard engine (where the app rides inside the interface) may fall
+        // back to a direct request.
+        val directFallback = activeEngine != Engine.KERNEL
         exitJob = viewModelScope.launch {
             repeat(3) { round ->
                 delay(if (round == 0) 900 else 1_500)
                 val info = withContext(Dispatchers.IO) {
-                    backend.exitInfo() ?: fetchTrace()
+                    backend.exitInfo() ?: if (directFallback) fetchTrace() else null
                 }
                 if (info != null) {
                     _state.update {

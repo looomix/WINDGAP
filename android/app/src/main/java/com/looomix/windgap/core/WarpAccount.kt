@@ -17,6 +17,11 @@ data class WarpAccount(
     val addressV6: String,
     val accountId: String,
     val endpointHost: String,
+    /**
+     * Ports Cloudflare listed for this device. Empty means "the built-in WARP
+     * set" — old accounts predate the field and must keep working.
+     */
+    val endpointPorts: List<Int> = emptyList(),
 ) {
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -27,7 +32,12 @@ data class WarpAccount(
         put("address_v6", addressV6)
         put("account_id", accountId)
         put("endpoint_host", endpointHost)
+        put("endpoint_ports", JSONArray(endpointPorts))
     }
+
+    /** Ports to probe, preferring the ones the registration returned. */
+    val ports: List<Int>
+        get() = endpointPorts.filter { it in 1..65535 }.ifEmpty { Endpoints.ports }
 
     /** A one-line identity for the settings page, never including the key. */
     val shortId: String
@@ -46,6 +56,7 @@ data class WarpAccount(
                 addressV6 = o.optString("address_v6"),
                 accountId = o.optString("account_id"),
                 endpointHost = o.optString("endpoint_host").ifBlank { Endpoints.automatic.host },
+                endpointPorts = o.optJSONArray("endpoint_ports")?.ints() ?: emptyList(),
             )
         }.getOrNull()
 
@@ -57,6 +68,12 @@ data class WarpAccount(
 internal object Keys {
     fun looksValid(value: String): Boolean = value.length == 44 && value.endsWith("=")
 }
+
+/** Ports out of a JSON array, invalid values dropped. */
+internal fun JSONArray.ints(): List<Int> =
+    (0 until length()).mapNotNull { i ->
+        optInt(i, -1).takeIf { it in 1..65535 }
+    }
 
 /**
  * The device identities plus display preferences, all in one private file.

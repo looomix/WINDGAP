@@ -38,12 +38,19 @@ const (
 )
 
 type account struct {
-	ID            string         `json:"id"`
-	Token         string         `json:"token"`
-	PrivateKey    string         `json:"private_key"`
-	PeerPublicKey string         `json:"peer_public_key"`
-	IPv4          string         `json:"ipv4,omitempty"`
-	IPv6          string         `json:"ipv6,omitempty"`
+	ID            string `json:"id"`
+	Token         string `json:"token"`
+	PrivateKey    string `json:"private_key"`
+	PeerPublicKey string `json:"peer_public_key"`
+	IPv4          string `json:"ipv4,omitempty"`
+	IPv6          string `json:"ipv6,omitempty"`
+	// The anycast host:port and port list Cloudflare returned for this device.
+	// Kept so a future edge change is followed automatically instead of relying
+	// on the hard-coded fallbacks; empty for account files written by older builds.
+	EndpointV4    string         `json:"endpoint_v4,omitempty"`
+	EndpointV6    string         `json:"endpoint_v6,omitempty"`
+	EndpointHost  string         `json:"endpoint_host,omitempty"`
+	EndpointPorts []int          `json:"endpoint_ports,omitempty"`
 	Masque        *masqueAccount `json:"masque,omitempty"`
 	Outer         *account       `json:"outer,omitempty"`
 }
@@ -55,6 +62,10 @@ type masqueAccount struct {
 	PeerPublicKey string `json:"peer_public_key"`
 	IPv4          string `json:"ipv4"`
 	IPv6          string `json:"ipv6"`
+	EndpointV4    string `json:"endpoint_v4,omitempty"`
+	EndpointV6    string `json:"endpoint_v6,omitempty"`
+	EndpointHost  string `json:"endpoint_host,omitempty"`
+	EndpointPorts []int  `json:"endpoint_ports,omitempty"`
 }
 
 func generateKeypair() (privB64, pubB64 string, err error) {
@@ -122,6 +133,29 @@ func applyAccount(a account) {
 	}
 	masqueAcct = a.Masque
 	outerAcct = a.Outer
+	// The API hands each device its own endpoint and port list. Prefer what it
+	// said over the built-in pools, but keep the built-ins as the fallback when
+	// an account predates this field or the reply omitted the optional ports.
+	// The two families reuse one schema, so they are told apart by signature
+	// port: WireGuard's list starts at 2408, MASQUE's at 443 — a mismatched
+	// reply is ignored rather than trusted.
+	if hasPort(a.EndpointPorts, 2408) {
+		primaryWarpPorts = a.EndpointPorts
+		warpPorts = a.EndpointPorts
+	}
+	if a.Masque != nil && hasPort(a.Masque.EndpointPorts, 443) {
+		masqueEndpointPorts = a.Masque.EndpointPorts
+		masqueRoundTargets = len(masquePoolsV4) * len(masqueEndpointPorts)
+	}
+}
+
+func hasPort(ports []int, want int) bool {
+	for _, p := range ports {
+		if p == want {
+			return true
+		}
+	}
+	return false
 }
 
 type regResp struct {
@@ -130,6 +164,12 @@ type regResp struct {
 	Config struct {
 		Peers []struct {
 			PublicKey string `json:"public_key"`
+			Endpoint  struct {
+				V4    string `json:"v4"`
+				V6    string `json:"v6"`
+				Host  string `json:"host"`
+				Ports []int  `json:"ports"`
+			} `json:"endpoint"`
 		} `json:"peers"`
 		Interface struct {
 			Addresses struct {
@@ -148,6 +188,7 @@ func parseRegResp(body []byte, privateKey string) (account, error) {
 	if len(r.Config.Peers) == 0 || r.Config.Peers[0].PublicKey == "" {
 		return account{}, fmt.Errorf("reg response missing peer public key")
 	}
+	ep := r.Config.Peers[0].Endpoint
 	a := account{
 		PrivateKey:    privateKey,
 		PeerPublicKey: r.Config.Peers[0].PublicKey,
@@ -155,6 +196,10 @@ func parseRegResp(body []byte, privateKey string) (account, error) {
 		Token:         r.Token,
 		IPv4:          r.Config.Interface.Addresses.V4,
 		IPv6:          r.Config.Interface.Addresses.V6,
+		EndpointV4:    ep.V4,
+		EndpointV6:    ep.V6,
+		EndpointHost:  ep.Host,
+		EndpointPorts: ep.Ports,
 	}
 	return a, nil
 }

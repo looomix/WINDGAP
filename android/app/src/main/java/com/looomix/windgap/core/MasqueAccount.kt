@@ -36,6 +36,8 @@ data class MasqueAccount(
     val accountId: String,
     val token: String,
     val endpoint: String = DEFAULT_ENDPOINT,
+    /** Ports the MASQUE enrolment listed; empty means the built-in set. */
+    val endpointPorts: List<Int> = emptyList(),
 ) {
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -46,6 +48,7 @@ data class MasqueAccount(
         put("account_id", accountId)
         put("token", token)
         put("endpoint", endpoint)
+        put("endpoint_ports", org.json.JSONArray(endpointPorts))
     }
 
     companion object {
@@ -67,6 +70,7 @@ data class MasqueAccount(
                 accountId = o.optString("account_id"),
                 token = o.optString("token"),
                 endpoint = o.optString("endpoint").ifBlank { DEFAULT_ENDPOINT },
+                endpointPorts = o.optJSONArray("endpoint_ports")?.ints() ?: emptyList(),
             )
         }.getOrNull()
     }
@@ -133,6 +137,8 @@ object MasqueRegistrar {
         check(peerPem.isNotBlank()) { "MASQUE 注册响应缺少边缘公钥" }
         val addresses = config.optJSONObject("interface")
             ?.optJSONObject("addresses")
+        val endpointObj = peer.optJSONObject("endpoint")
+        val endpointPorts = endpointObj?.optJSONArray("ports")?.ints().orEmpty()
 
         return MasqueAccount(
             privateKeyDer = privateDer,
@@ -141,6 +147,7 @@ object MasqueRegistrar {
             addressV6 = addresses?.optString("v6").orEmpty(),
             accountId = id,
             token = token,
+            endpointPorts = endpointPorts,
         )
     }
 

@@ -52,6 +52,7 @@ class KernelBackend(context: Context) : TunnelBackend {
             mode = store.kernelMode(),
             directDomains = KernelConfig.parseDomains(store.directDomains()),
             proxyDomains = KernelConfig.parseDomains(store.proxyDomains()),
+            ports = account.ports,
             transport = store.transport(),
             customDns = KernelConfig.parseResolvers(store.customDns()),
             publishDns = store.publishDns(),

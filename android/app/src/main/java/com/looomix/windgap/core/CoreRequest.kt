@@ -30,6 +30,7 @@ data class CoreRequest(
             put("mode", options.mode.stored)
             put("direct_domains", JSONArray(options.directDomains))
             put("proxy_domains", JSONArray(options.proxyDomains))
+            put("ports", JSONArray(options.ports))
             put("transport", options.transport.stored)
             put("custom_dns", JSONArray(options.customDns))
             put("publish_dns", options.publishDns)
@@ -62,6 +63,7 @@ data class CoreRequest(
                 mode = KernelMode.of(o.optString("mode")),
                 directDomains = o.optJSONArray("direct_domains").strings(),
                 proxyDomains = o.optJSONArray("proxy_domains").strings(),
+                ports = o.optJSONArray("ports")?.ints()?.takeIf { it.isNotEmpty() } ?: Endpoints.ports,
                 transport = KernelTransport.of(o.optString("transport")),
                 customDns = o.optJSONArray("custom_dns").strings(),
                 publishDns = o.optBoolean("publish_dns", true),
