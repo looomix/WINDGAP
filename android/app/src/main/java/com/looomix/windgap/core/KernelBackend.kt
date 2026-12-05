@@ -27,11 +27,21 @@ class KernelBackend(context: Context) : TunnelBackend {
     @Volatile
     private var lastLatency: Long? = null
 
+    /**
+     * When the current attempt began. [CoreState] is a file shared with the
+     * `:core` process and survives reboots of that process, so an error left by
+     * an earlier run (or an earlier launch) must not fail this one: only
+     * snapshots written after this instant belong to the attempt in flight.
+     */
+    @Volatile
+    private var attemptSince: Long = 0
+
     override val engineName: String = "mihomo 内核"
 
     override val transport: String = "WireGuard · 多端口"
 
     override suspend fun up(account: WarpAccount, host: String, port: Int) {
+        attemptSince = System.currentTimeMillis()
         // Snapshot everything the other process needs. SharedPreferences is
         // per-process, so reading the store from :core would answer with
         // whatever it cached on its first start.
@@ -96,7 +106,7 @@ class KernelBackend(context: Context) : TunnelBackend {
     override fun ready(): Boolean {
         val snap = CoreState.read(appContext)
         if (!snap.running) return false
-        if (snap.error != null) return false
+        if (snap.since >= attemptSince && snap.error != null) return false
         // MASQUE in MASQUE is carried by the bridge, not by the core: there is
         // no controller to ask, and "up" means the two layers answered an ICMP
         // echo through the finished tunnel.
@@ -146,7 +156,7 @@ class KernelBackend(context: Context) : TunnelBackend {
 
     override fun failureReason(): String? {
         val snap = CoreState.read(appContext)
-        if (snap.error != null) return snap.error
+        if (snap.since >= attemptSince && snap.error != null) return snap.error
         // Only meaningful while the nest transport is selected: a stale message
         // from a previous attempt must not fail a later WireGuard run.
         if (AccountStore(appContext).transport() != KernelTransport.MASQUE_MM) return null

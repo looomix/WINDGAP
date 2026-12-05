@@ -60,6 +60,18 @@ WARP 直连引擎只走一条闭环：轻、省电、默认。内核模式把 mi
 出口 IP 在两张引擎下都是真实值：内核模式经内核的混合端口（`127.0.0.1:7890` 或自定义）发起
 `cdn-cgi/trace`，直连模式因为应用本身在隧道内，直接请求即可。
 
+### 1.5.3：真正的原因——上一轮的报错把这一轮判死
+
+真机日志把 1.5.2 的猜测全推翻了：内核启动、构建代理、收到握手响应，然后同一秒里被我们自己关掉。
+`CoreState` 是和 `:core` 进程共享的状态文件，跨进程、跨启动都活着；上一轮（甚至上一次开应用）留下的
+`error` 字段会被这一轮的 `failureReason()` 立刻读到，`awaitHandshake` 于是第一次 400ms 轮询就判定失败，
+随后 `down()` 把刚起来的内核关掉——日志里那句 `Mihomo shutting down` 就是这么来的。
+AWG / GOOL 也倒在同一个地方，不是它们自己连不上。
+
+现在按「本轮开始时间」过滤：`KernelBackend.up()` 记下 `attemptSince`，只有 `since >= attemptSince`
+的快照才算这一轮的结果；`:core` 每次 `onCreate` 只清 `running`、不再写「被系统回收」这条假错误，
+`startEngine` 在内核启动前先认领状态文件。MASQUE H3 / H2 与 AWG / GOOL 都应该能走到真正的握手判定。
+
 ### 1.5.2：内核一启动就死，套娃 26 秒超时
 
 1. **MASQUE 出站换了用户态栈**。mihomo 的 masque 默认用 mips（`metacubex/mipstack`），真机上内核启动约一秒后

@@ -54,10 +54,11 @@ class KernelVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         // A fresh process means any previously published "running" belongs to a
-        // process that is gone; publishing it again would make the UI wait on a
-        // tunnel nobody owns.
+        // process that is gone; clear it so the UI does not wait on a tunnel
+        // nobody owns. It is not an error for the *next* attempt, so nothing is
+        // written into `error` here.
         if (CoreState.read(this).running) {
-            CoreState.write(this, CoreSnapshot(running = false, error = "内核进程被系统回收"))
+            CoreState.write(this, CoreSnapshot(running = false))
         }
     }
 
@@ -224,6 +225,9 @@ class KernelVpnService : VpnService() {
             runCatching { File(filesDir, "core.log").writeText("") }
 
             writeConfigSummary(config, options)
+            // Claim the state file before the core starts, so the error of a
+            // previous attempt cannot be read as this one's verdict.
+            CoreState.write(this, CoreSnapshot(running = false, pid = android.os.Process.myPid(), since = System.currentTimeMillis()))
             // If the core panics, the process dies and its in-memory log goes
             // with it; mirror to a file so the next launch can say why.
             runCatching { Wgbridge.setLogFile(File(filesDir, "core.log").absolutePath) }
