@@ -32,6 +32,29 @@ class KernelBackend(context: Context) : TunnelBackend {
     override val transport: String = "WireGuard · 多端口"
 
     override suspend fun up(account: WarpAccount, host: String, port: Int) {
+        // Snapshot everything the other process needs. SharedPreferences is
+        // per-process, so reading the store from :core would answer with
+        // whatever it cached on its first start.
+        val store = AccountStore(appContext)
+        val options = KernelOptions(
+            proxyPort = store.proxyPort(),
+            allowLan = store.allowLan(),
+            ipv6 = store.ipv6(),
+            mode = store.kernelMode(),
+            directDomains = KernelConfig.parseDomains(store.directDomains()),
+            proxyDomains = KernelConfig.parseDomains(store.proxyDomains()),
+            transport = store.transport(),
+            customDns = KernelConfig.parseResolvers(store.customDns()),
+            publishDns = store.publishDns(),
+            dnsLeak = store.dnsLeak(),
+            masque = store.masque(),
+            inner = store.inner(),
+            masqueInner = store.masqueInner(),
+            appSplit = store.appSplit(),
+            splitApps = store.splitApps(),
+        )
+        runCatching { CoreRequest.write(appContext.filesDir, CoreRequest(account, options, host)) }
+
         val intent = Intent(appContext, KernelVpnService::class.java).apply {
             action = KernelVpnService.ACTION_CONNECT
             putExtra(KernelVpnService.EXTRA_HOST, host)

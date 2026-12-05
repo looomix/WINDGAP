@@ -214,17 +214,50 @@ object MasqueRegistrar {
         require(pkcs8.size > 32 && pkcs8[0].toInt() and 0xFF == 0x30) { "PKCS#8 不是 SEQUENCE" }
         i++
         i += derLength(pkcs8, i).second
-        // version
         require(pkcs8[i].toInt() and 0xFF == 0x02) { "PKCS#8 缺少版本号" }
         i = skipField(pkcs8, i)
-        // algorithm identifier
         require(pkcs8[i].toInt() and 0xFF == 0x30) { "PKCS#8 缺少算法标识" }
         i = skipField(pkcs8, i)
-        // the EC private key itself
         require(pkcs8[i].toInt() and 0xFF == 0x04) { "PKCS#8 缺少私钥 OCTET STRING" }
         val (len, sizeBytes) = derLength(pkcs8, i + 1)
         val from = i + 1 + sizeBytes
-        return pkcs8.copyOfRange(from, from + len)
+        val inner = pkcs8.copyOfRange(from, from + len)
+
+        // The inner ECPrivateKey is provider-dependent: Android's Conscrypt
+        // omits the optional `[0] parameters` field because the curve already
+        // lives in the AlgorithmIdentifier above it, and Go's x509 parser then
+        // answers "unknown elliptic curve" and the core refuses the config.
+        // Rebuild the structure with the curve named explicitly instead of
+        // trusting the provider.
+        return encodeSec1(readScalar(inner))
+    }
+
+    /** Extracts D from ECPrivateKey ::= SEQUENCE { INTEGER 1, OCTET STRING D, ... }. */
+    private fun readScalar(inner: ByteArray): ByteArray {
+        require(inner.size > 8 && inner[0].toInt() and 0xFF == 0x30) { "ECPrivateKey 不是 SEQUENCE" }
+        var i = 1
+        i += derLength(inner, i).second
+        require(inner[i].toInt() and 0xFF == 0x02) { "ECPrivateKey 缺少版本号" }
+        i = skipField(inner, i)
+        require(inner[i].toInt() and 0xFF == 0x04) { "ECPrivateKey 缺少私钥" }
+        val (len, sizeBytes) = derLength(inner, i + 1)
+        val from = i + 1 + sizeBytes
+        val raw = inner.copyOfRange(from, from + len)
+        require(raw.size in 1..32) { "P-256 私钥长度异常：${raw.size}" }
+        // Left-pad to the fixed field width the core expects.
+        return ByteArray(32 - raw.size) + raw
+    }
+
+    /** SEC1 with an explicit prime256v1 OID; 51 bytes, single-byte length. */
+    private fun encodeSec1(scalar: ByteArray): ByteArray {
+        require(scalar.size == 32) { "P-256 私钥固定 32 字节" }
+        val body = byteArrayOf(
+            0x02, 0x01, 0x01, // version
+            0x04, 0x20, // OCTET STRING, 32 bytes
+        ) + scalar + byteArrayOf(
+            0xA0.toByte(), 0x0A, // [0] parameters
+        ) + P256_OID
+        return byteArrayOf(0x30, body.size.toByte()) + body
     }
 
     /** Index just past the field that starts at [at]. */
@@ -232,6 +265,10 @@ object MasqueRegistrar {
         val (len, sizeBytes) = derLength(buf, at + 1)
         return at + 1 + sizeBytes + len
     }
+
+    private val P256_OID = byteArrayOf(
+        0x06, 0x08, 0x2A, 0x86.toByte(), 0x48, 0xCE.toByte(), 0x3D, 0x03, 0x01, 0x07,
+    )
 
     /** Returns (length, bytesUsedByTheLengthField), length starts at [at]. */
     private fun derLength(buf: ByteArray, at: Int): Pair<Int, Int> {

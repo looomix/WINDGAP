@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import com.looomix.windgap.core.AccountStore
 import com.looomix.windgap.core.AppSplitPlan
 import com.looomix.windgap.core.CoreSnapshot
+import com.looomix.windgap.core.CoreRequest
 import com.looomix.windgap.core.CoreState
 import com.looomix.windgap.core.KernelConfig
 import com.looomix.windgap.core.KernelOptions
@@ -87,14 +88,17 @@ class KernelVpnService : VpnService() {
     private fun startEngine(intent: Intent) {
         startForeground(NOTIFICATION_ID, notification())
         try {
-            val account = store.load()
+            // The UI process wrote this snapshot moments ago; the local store
+            // may hold a stale copy (SharedPreferences is per-process).
+            val request = CoreRequest.read(filesDir)
+            val account = request?.account ?: store.load()
             if (account == null) {
                 stopEngine("尚未注册设备，无法启动内核")
                 stopSelf()
                 return
             }
-            val host = intent.getStringExtra(EXTRA_HOST) ?: account.endpointHost
-            val options = KernelOptions(
+            val host = intent.getStringExtra(EXTRA_HOST) ?: request?.host ?: account.endpointHost
+            val options = request?.options ?: KernelOptions(
                 proxyPort = store.proxyPort(),
                 allowLan = store.allowLan(),
                 ipv6 = store.ipv6(),

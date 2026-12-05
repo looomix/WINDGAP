@@ -60,6 +60,20 @@ WARP 直连引擎只走一条闭环：轻、省电、默认。内核模式把 mi
 出口 IP 在两张引擎下都是真实值：内核模式经内核的混合端口（`127.0.0.1:7890` 或自定义）发起
 `cdn-cgi/trace`，直连模式因为应用本身在隧道内，直接请求即可。
 
+### 1.5.1：真机上的两个硬故障
+
+1. **`failed to parse private key: x509: unknown elliptic curve`**。这不是 H2 的问题，所有 MASQUE 传输都挂在同一步。
+   Android 的 Conscrypt 在 PKCS#8 里给出 EC 私钥时，内层 `ECPrivateKey` **省略了 `[0] parameters`**——
+   曲线名只写在上一层的 AlgorithmIdentifier 里。Go 的 `x509.ParseECPrivateKey` 只看内层，
+   拿不到曲线就报 unknown curve。以前那版「跳过 PKCS#8 外壳」的做法把这段原样搬了过去。
+   现在改成自己重建 SEC1：取出 32 字节标量，显式写入 `prime256v1` 的 OID，输出固定 51 字节。
+   验证分两步：JVM 单测断言标量与 `ECPrivateKey.getS()` 一致、OID 字节正确；
+   同一份输出交给 Go 的 `x509.ParseECPrivateKey`，返回 `curve: P-256 match: true`。
+2. **切换传输协议后，内核仍按旧配置启动**。`:core` 与 UI 是两个进程，`SharedPreferences` 各存一份缓存，
+   服务里读到的永远是它第一次启动时那份（日志里表现为切到 MASQUE / GOOL / AWG 都还在启 `transport=masque-h2`）。
+   现在 UI 进程在启动服务前把账号与全部选项写成 `core-request.json`，服务只读这份快照，
+   不再依赖跨进程的偏好缓存。
+
 ### 1.5.0：MASQUE H2 真的通了，六项全部可用
 
 上一版把 H2 判成「Cloudflare 边缘不提供 h2」，结论错了——错的不是协议，是 **SNI**。
