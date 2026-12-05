@@ -60,6 +60,15 @@ WARP 直连引擎只走一条闭环：轻、省电、默认。内核模式把 mi
 出口 IP 在两张引擎下都是真实值：内核模式经内核的混合端口（`127.0.0.1:7890` 或自定义）发起
 `cdn-cgi/trace`，直连模式因为应用本身在隧道内，直接请求即可。
 
+### 1.4.8：MASQUE H2 可选
+
+- 协议下拉里新增「MASQUE H2」：C ONNECT-IP 走 HTTP/2，而不是 QUIC。Cloudflare 的 h3 与 h2
+  不在同一组 anycast 地址上，所以配置里一次写六个候选边（162.159.198.1/.2、199.1/.2、195.1、192.1），
+  由 url-test 选活的那个；一个都不活时失败信息里带 TLS 那一行，不再只是“没握手”。
+- 参考实现（Xehn）里 h2 与 nest 都走 `connect-ip-go` 自己的 netstack 路径（二进制里能看到
+  `masqueH2PoolsV4`、`masqueNest`、`connect-ip-go` 的 client_h2.go），不是靠 mihomo 的出站链，
+  所以我们的 h2 只能用 mihomo 的 `network: h2` 这条路来对。
+
 ### 1.4.7：MASQUE 注册 401
 
 第一次 `POST /reg` 里带的是本机已有的 WireGuard 公钥，而 Cloudflare 对已经挂在设备上的密钥回 `1001 Invalid public key`

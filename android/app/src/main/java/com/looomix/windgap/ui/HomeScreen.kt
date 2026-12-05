@@ -222,9 +222,9 @@ private fun TransportPicker(state: UiState, onPick: (KernelTransport) -> Unit) {
         KernelTransport.AWG to "内核 · 抗识别",
         KernelTransport.GOOL to "内核 · 两跳套娃",
         KernelTransport.MASQUE to "内核 · HTTP/3 证书",
+        KernelTransport.MASQUE_H2 to "内核 · HTTP/2 扫描候选",
     )
     val pending = listOf(
-        "MASQUE H2" to "开发中",
         "MASQUE in MASQUE" to "开发中",
     )
 

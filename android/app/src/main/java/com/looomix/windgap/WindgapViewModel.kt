@@ -617,7 +617,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         val transport = store.transport()
         return try {
             when (transport) {
-                KernelTransport.MASQUE -> if (store.masque() == null) {
+                KernelTransport.MASQUE, KernelTransport.MASQUE_H2 -> if (store.masque() == null) {
                     log("正在注册 MASQUE 设备…")
                     val masque = withContext(Dispatchers.IO) {
                         MasqueRegistrar.register()

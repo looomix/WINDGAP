@@ -42,7 +42,15 @@ enum class KernelTransport(val stored: String, val label: String) {
      * client proves itself with an ECDSA certificate instead of a curve25519
      * key, so a MASQUE run needs its own enrolment ([MasqueRegistrar]).
      */
-    MASQUE("masque", "MASQUE");
+    MASQUE("masque", "MASQUE"),
+
+    /**
+     * The same CONNECT-IP tunnel carried over HTTP/2 instead of QUIC. Cloudflare
+     * exposes it on separate anycast addresses, so the config sweeps the whole
+     * candidate set in one url-test group: whichever edge still answers h2 wins,
+     * and if none does the failure is a real one, reported with the TLS reason.
+     */
+    MASQUE_H2("masque-h2", "MASQUE H2");
 
     companion object {
         fun of(stored: String?): KernelTransport =
@@ -116,6 +124,20 @@ object KernelConfig {
     /** Cloudflare's resolvers, the ones WARP itself hands out. */
     val DEFAULT_DNS = listOf("1.1.1.1", "1.0.0.1")
 
+    /**
+     * Anycast addresses that have answered MASQUE at some point: the h3 pair
+     * first, then the wider blocks Cloudflare advertises for the HTTP/2
+     * listener. Sweeping is cheap — one handshake each, decided by url-test.
+     */
+    val MASQUE_H2_CANDIDATES = listOf(
+        "162.159.198.1",
+        "162.159.198.2",
+        "162.159.199.1",
+        "162.159.199.2",
+        "162.159.195.1",
+        "162.159.192.1",
+    )
+
     /** Default mixed port; the settings page may move it. */
     const val SOCKS_PORT = 7890
     const val CONTROLLER_PORT = 9090
@@ -181,11 +203,20 @@ object KernelConfig {
             appendLine("proxies:")
             // What the group balances over: one entry per usable outbound.
             val members = when (options.transport) {
-                KernelTransport.MASQUE -> {
+                KernelTransport.MASQUE, KernelTransport.MASQUE_H2 -> {
                     val masque = requireNotNull(options.masque) {
                         "MASQUE 需要先注册 MASQUE 设备"
                     }
-                    listOf(writeMasque(masque, options))
+                    if (options.transport == KernelTransport.MASQUE_H2) {
+                        // One outbound per candidate edge, all sharing the same
+                        // credential: h2 is served by a different anycast set
+                        // than h3, and which address answers varies by network.
+                        MASQUE_H2_CANDIDATES.mapIndexed { index, address ->
+                            writeMasque(masque, options, address = address, h2 = true, name = "warp-h2-$index")
+                        }
+                    } else {
+                        listOf(writeMasque(masque, options))
+                    }
                 }
                 KernelTransport.GOOL -> writeNested(host, ports, v4, v6, account, options)
                 else -> {
@@ -306,11 +337,18 @@ object KernelConfig {
      * shipping an option that never completes a handshake is worse than leaving
      * it out.
      */
-    private fun StringBuilder.writeMasque(masque: MasqueAccount, options: KernelOptions): String {
+    private fun StringBuilder.writeMasque(
+        masque: MasqueAccount,
+        options: KernelOptions,
+        address: String = masque.endpoint,
+        h2: Boolean = false,
+        name: String = "warp-masque",
+    ): String {
         val v6 = masque.addressV6.substringBefore('/').ifBlank { null }
-        appendLine("  - name: warp-masque")
+        appendLine("  - name: $name")
         appendLine("    type: masque")
-        appendLine("    server: ${masque.endpoint}")
+        appendLine("    server: $address")
+        if (h2) appendLine("    network: h2")
         appendLine("    port: 443")
         appendLine("    private-key: ${masque.privateKeyDer}")
         appendLine("    public-key: ${masque.peerPublicKeyDer}")
@@ -322,7 +360,7 @@ object KernelConfig {
         appendLine("    remote-dns-resolve: true")
         appendLine("    dns:")
         appendLine("      - 1.1.1.1")
-        return "warp-masque"
+        return name
     }
 
     /**
