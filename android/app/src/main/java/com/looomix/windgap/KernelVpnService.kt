@@ -15,6 +15,8 @@ import com.looomix.windgap.core.CoreSnapshot
 import com.looomix.windgap.core.CoreState
 import com.looomix.windgap.core.KernelConfig
 import com.looomix.windgap.core.KernelOptions
+import com.looomix.windgap.core.KernelTransport
+import com.looomix.windgap.core.MasqueAccount
 import wgbridge.Wgbridge
 import java.io.File
 
@@ -46,6 +48,7 @@ class KernelVpnService : VpnService() {
      * Go-side nil dereference that cannot be caught from Kotlin.
      */
     private var started = false
+    private var nestStarted = false
 
     override fun onCreate() {
         super.onCreate()
@@ -103,20 +106,36 @@ class KernelVpnService : VpnService() {
                 publishDns = store.publishDns(),
                 dnsLeak = store.dnsLeak(),
                 masque = store.masque(),
+                masqueInner = store.masqueInner(),
                 inner = store.inner(),
                 appSplit = store.appSplit(),
                 splitApps = store.splitApps(),
             )
 
+            val nestInner = if (options.transport == KernelTransport.MASQUE_MM) options.masqueInner else null
+            if (options.transport == KernelTransport.MASQUE_MM && (options.masque == null || nestInner == null)) {
+                stopEngine("MASQUE in MASQUE 需要两层设备，请先注册")
+                stopSelf()
+                return
+            }
+
             val builder = Builder()
                 .setSession("WINDGAP")
-                .setMtu(options.mtu)
-                .addAddress("172.19.0.1", 30)
-                // Two halves of the v4 space instead of 0/0: this keeps the
-                // LAN out of the tunnel, so a printer or a NAS stays reachable
-                // even before any routing rule runs.
-                .addRoute("0.0.0.0", 1)
-                .addRoute("128.0.0.0", 1)
+                .setMtu(if (nestInner != null) 1280 else options.mtu)
+            if (nestInner != null) {
+                // The bridge forwards raw IP packets, so the interface carries
+                // the address WARP actually assigned to the inner device — not
+                // the 172.19.0.1 stand-in the core needs.
+                val v4 = nestInner.addressV4.substringBefore('/').ifBlank { "172.16.0.2" }
+                runCatching { builder.addAddress(v4, 32) }
+            } else {
+                // Two halves of the v4 space instead of 0/0: this keeps the LAN
+                // out of the tunnel, so a printer or a NAS stays reachable even
+                // before any routing rule runs.
+                builder.addAddress("172.19.0.1", 30)
+            }
+            builder.addRoute("0.0.0.0", 1)
+            builder.addRoute("128.0.0.0", 1)
             if (options.publishDns) {
                 KernelConfig.resolvers(options).forEach { server ->
                     runCatching { builder.addDnsServer(server) }
@@ -124,7 +143,7 @@ class KernelVpnService : VpnService() {
             }
 
             if (options.ipv6) {
-                val v6 = account.addressV6.substringBefore('/')
+                val v6 = (nestInner?.addressV6 ?: account.addressV6).substringBefore('/')
                 if (v6.isNotBlank()) {
                     runCatching { builder.addAddress(v6, 128) }
                     runCatching { builder.addRoute("::", 1) }
@@ -149,6 +168,39 @@ class KernelVpnService : VpnService() {
                 return
             }
             descriptor = fd
+
+            if (nestInner != null) {
+                val outer = options.masque!!
+                val innerV4 = nestInner.addressV4.substringBefore('/').ifBlank { "172.16.0.2" }
+                val outerV4 = outer.addressV4.substringBefore('/').ifBlank { "172.16.0.2" }
+                runCatching { File(filesDir, "core.log").writeText("") }
+                try {
+                    Wgbridge.startMasqueNestLayers(
+                        outer.privateKeyDer,
+                        outer.peerPublicKeyDer,
+                        outerV4,
+                        outer.endpoint,
+                        nestInner.privateKeyDer,
+                        nestInner.peerPublicKeyDer,
+                        innerV4,
+                        nestInner.endpoint,
+                        MasqueAccount.SNI,
+                        fd.fd.toLong(),
+                    )
+                    nestStarted = true
+                    runCatching {
+                        File(filesDir, "core.log").appendText(
+                            "config: transport=masque-mm outer=${outer.accountId.take(8)} inner=${nestInner.accountId.take(8)} dns=${options.publishDns} split=${options.appSplit.stored}\n",
+                        )
+                    }
+                } catch (t: Throwable) {
+                    stopEngine("套娃启动失败：${humanize(t)}")
+                    stopSelf()
+                    return
+                }
+                CoreState.write(this, CoreSnapshot(running = true, pid = android.os.Process.myPid(), since = System.currentTimeMillis()))
+                return
+            }
 
             val config = try {
                 KernelConfig.build(account, host, fd.fd, options)
@@ -239,7 +291,9 @@ class KernelVpnService : VpnService() {
 
     private fun stopEngine(reason: String?) {
         runCatching { if (started) Wgbridge.stop() }
+        runCatching { if (nestStarted) Wgbridge.stopMasqueNest() }
         started = false
+        nestStarted = false
         CoreState.write(
             this,
             CoreSnapshot(running = false, error = reason, since = System.currentTimeMillis()),

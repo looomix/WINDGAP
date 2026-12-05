@@ -181,6 +181,15 @@ class AccountStore(context: Context) {
         else prefs.edit().putString(KEY_MASQUE, value.toJson().toString()).apply()
     }
 
+    /** The second MASQUE enrolment: the inner layer of MASQUE in MASQUE. */
+    fun masqueInner(): MasqueAccount? =
+        prefs.getString(KEY_MASQUE_INNER, null)?.let { MasqueAccount.fromJson(org.json.JSONObject(it)) }
+
+    fun setMasqueInner(value: MasqueAccount?) {
+        if (value == null) prefs.edit().remove(KEY_MASQUE_INNER).apply()
+        else prefs.edit().putString(KEY_MASQUE_INNER, value.toJson().toString()).apply()
+    }
+
     /**
      * The inner identity GOOL wraps inside the outer one. Deliberately a separate
      * slot: rotating the visible identity must not silently repoint the chain.
@@ -313,6 +322,7 @@ class AccountStore(context: Context) {
         const val KEY_PUBLISH_DNS = "publish_dns"
         const val KEY_DNS_LEAK = "dns_leak"
         const val KEY_INNER = "inner_device"
+        const val KEY_MASQUE_INNER = "masque_inner_device"
         const val KEY_APP_SPLIT = "app_split"
         const val KEY_SPLIT_APPS = "split_apps"
         const val KEY_PROXY_DOMAINS = "proxy_domains"

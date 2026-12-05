@@ -617,6 +617,23 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         val transport = store.transport()
         return try {
             when (transport) {
+                KernelTransport.MASQUE_MM -> {
+                    // Two independent enrolments: the outer one carries the
+                    // packets, the inner one is what the edge authenticates.
+                    if (store.masque() == null) {
+                        log("正在注册套娃外层设备…")
+                        val outer = withContext(Dispatchers.IO) { MasqueRegistrar.register() }
+                        store.setMasque(outer)
+                        log("套娃外层已注册 ${outer.accountId.take(8)}…")
+                    }
+                    if (store.masqueInner() == null) {
+                        log("正在注册套娃内层设备…")
+                        val inner = withContext(Dispatchers.IO) { MasqueRegistrar.register() }
+                        store.setMasqueInner(inner)
+                        log("套娃内层已注册 ${inner.accountId.take(8)}…")
+                    }
+                    null
+                }
                 KernelTransport.MASQUE, KernelTransport.MASQUE_H2 -> if (store.masque() == null) {
                     log("正在注册 MASQUE 设备…")
                     val masque = withContext(Dispatchers.IO) {

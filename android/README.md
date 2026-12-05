@@ -60,6 +60,27 @@ WARP 直连引擎只走一条闭环：轻、省电、默认。内核模式把 mi
 出口 IP 在两张引擎下都是真实值：内核模式经内核的混合端口（`127.0.0.1:7890` 或自定义）发起
 `cdn-cgi/trace`，直连模式因为应用本身在隧道内，直接请求即可。
 
+### 1.4.9：MASQUE in MASQUE 真正落地
+
+协议下拉里的第六项「MASQUE in MASQ」不再写「开发中」。它是唯一一条绕过内核的传输：
+mihomo 的 masque 出站可以把业务流量塞进隧道，却没法把自己那条 QUIC 握手再塞进另一个 masque
+（直接 `dialer-proxy` 链和 socks 中继两条路都在 20 秒后超时，内层流以 `H3_NO_ERROR` 收尾）。
+所以这条路直接落在桥里（`bridge/nest.go`）：
+
+1. 外层：普通 UDP 拨 162.159.198.2:443，`connect-ip` 拿到第一条 L3 隧道；
+2. 中间：把这条隧道包装成一个 `net.PacketConn`，自己组 IPv4/UDP 报文（源地址是外层设备拿到的
+   172.16.0.2，UDP 校验和按 IPv4 允许的方式留零）；
+3. 内层：第二个 WARP 设备的 QUIC 握手就走这个 PacketConn，再 `connect-ip` 出第二条隧道；
+4. 数据面：内层隧道的原始 IP 包与 `VpnService` 的 fd 双向对拷——WARP 本身就是 L3 隧道，
+   边缘负责路由，不需要再套一层用户态 TCP/IP 栈。
+
+判据不是「握手成功」，而是**穿过去有回应**：宿主探针（`cmd/nestprobe`）在两层都建立后发一个
+ICMP echo 到 1.1.1.1，只有收到回包才算通过。真账号实测返回
+`ok: both layers up, ICMP echo answered`。
+
+真机上第一次选它会自动注册两台独立设备（外层 + 内层，各自一把 ECDSA 密钥），分别存
+`masque_device` 与 `masque_inner_device`；接口地址用内层设备被分配到的那个，MTU 1280。
+
 ### 1.4.8：MASQUE H2 可选
 
 - 协议下拉里新增「MASQUE H2」：C ONNECT-IP 走 HTTP/2，而不是 QUIC。Cloudflare 的 h3 与 h2
@@ -103,7 +124,8 @@ WARP 直连引擎只走一条闭环：轻、省电、默认。内核模式把 mi
   验证：真 WARP MASQUE 设备 + 真 mihomo，`curl` 取 `cdn-cgi/trace` 返回 `warp=on`（ip `104.28.208.150`）。
 - **仍然开发中**：MASQUE H2（Cloudflare 的 HTTP/2 监听器从本机网络握手被重置，没有可用组合，
   不点亮）、MASQUE-in-MASQUE（mihomo 的 masque 出站不支持把 QUIC 拨号再套进另一个 masque，
-  需要把桌面 `nest.go` 那套 netstack 套娃搬进桥）。
+  需要把桌面 `nest.go` 那套 netstack 套娃搬进桥）。前者已在 1.4.8 给出可选入口，
+  后者已在 1.4.9 用桥内双层 `connect-ip` 实现。
 
 ### 1.4.4：按应用分流与 AWG（协议矩阵第 2 项）
 

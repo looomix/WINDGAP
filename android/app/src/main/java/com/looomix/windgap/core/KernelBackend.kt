@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.looomix.windgap.KernelVpnService
+import wgbridge.Wgbridge
 import kotlinx.coroutines.delay
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
@@ -72,6 +73,12 @@ class KernelBackend(context: Context) : TunnelBackend {
         val snap = CoreState.read(appContext)
         if (!snap.running) return false
         if (snap.error != null) return false
+        // MASQUE in MASQUE is carried by the bridge, not by the core: there is
+        // no controller to ask, and "up" means the two layers answered an ICMP
+        // echo through the finished tunnel.
+        if (AccountStore(appContext).transport() == KernelTransport.MASQUE_MM) {
+            return Wgbridge.masqueNestUp()
+        }
         if (get("/version") == null) return false
         val delay = urlTest() ?: return false
         lastLatency = delay
@@ -110,7 +117,8 @@ class KernelBackend(context: Context) : TunnelBackend {
         ExitInfo(ip, map["loc"])
     }.getOrNull()
 
-    override fun failureReason(): String? = CoreState.read(appContext).error
+    override fun failureReason(): String? =
+        CoreState.read(appContext).error ?: Wgbridge.masqueNestError().ifBlank { null }
 
     /** The mixed port the core was started with, read from its own config file. */
     private fun coreProxyPort(): Int = runCatching {

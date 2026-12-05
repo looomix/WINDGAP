@@ -223,10 +223,9 @@ private fun TransportPicker(state: UiState, onPick: (KernelTransport) -> Unit) {
         KernelTransport.GOOL to "内核 · 两跳套娃",
         KernelTransport.MASQUE to "内核 · HTTP/3 证书",
         KernelTransport.MASQUE_H2 to "内核 · HTTP/2 扫描候选",
+        KernelTransport.MASQUE_MM to "桥接 · 隧道套隧道",
     )
-    val pending = listOf(
-        "MASQUE in MASQUE" to "开发中",
-    )
+    val pending = emptyList<Pair<String, String>>()
 
     Box {
         Row(
@@ -247,7 +246,11 @@ private fun TransportPicker(state: UiState, onPick: (KernelTransport) -> Unit) {
                 Text(current.label, style = MaterialTheme.typography.titleMedium, color = p.ink)
             }
             Text(
-                if (current == KernelTransport.WIREGUARD) "直连" else "内核",
+                when (current) {
+                    KernelTransport.WIREGUARD -> "直连"
+                    KernelTransport.MASQUE_MM -> "桥接"
+                    else -> "内核"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = p.accent,
             )

@@ -24,6 +24,7 @@
 - 导入身份：粘贴 `wg-quick` 文本或导出的 JSON；也可以手动填 `host:port`
 - 测速：对候选接入点做 TCP 往返计时，显示毫秒，一键切到最快
 - 内核模式：内置 mihomo（gomobile 编译进 APK），在 VpnService 的 TUN 上接管全局流量，可用分流预设与 fake-ip DNS；默认仍是 WARP 直连引擎，两者可切换
+- 六种传输：WireGuard、AWG、GOOL（WARP-in-WARP）、MASQUE（HTTP/3）、MASQUE H2、MASQUE in MASQ；最后一项由桥内的双层 `connect-ip` 承载，不经过内核出站链
 - 切网重建：Wi-Fi ↔ 蜂窝切换后保留会话计时重建隧道
 - 日志可筛选、可复制，诊断信息一键拷出
 

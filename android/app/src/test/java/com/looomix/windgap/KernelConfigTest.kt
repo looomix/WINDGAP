@@ -227,4 +227,14 @@ class KernelConfigTest {
         assertEquals(KernelMode.GLOBAL, KernelMode.of("nonsense"))
         assertEquals(KernelMode.CN_DIRECT, KernelMode.of("cn-direct"))
     }
+
+    /**
+     * MASQUE in MASQUE never becomes a mihomo config: the bridge carries both
+     * layers itself. If this ever stops throwing, someone has quietly routed
+     * the nest back through an engine that cannot express it.
+     */
+    @Test(expected = IllegalStateException::class)
+    fun masqueInMasqueIsNotKernelConfig() {
+        build(options = KernelOptions(transport = KernelTransport.MASQUE_MM, masque = masque))
+    }
 }

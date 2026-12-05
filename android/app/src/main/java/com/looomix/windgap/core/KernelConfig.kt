@@ -50,7 +50,16 @@ enum class KernelTransport(val stored: String, val label: String) {
      * candidate set in one url-test group: whichever edge still answers h2 wins,
      * and if none does the failure is a real one, reported with the TLS reason.
      */
-    MASQUE_H2("masque-h2", "MASQUE H2");
+    MASQUE_H2("masque-h2", "MASQUE H2"),
+
+    /**
+     * The second layer runs *inside* the first: the inner CONNECT-IP handshake
+     * is carried by the outer tunnel's L3 forwarding, so Cloudflare sees a
+     * client that already sits behind WARP. mihomo cannot chain its own masque
+     * outbound that way, so this transport bypasses the core and talks
+     * straight to the bridge ([wgbridge.startMasqueNestLayers]).
+     */
+    MASQUE_MM("masque-mm", "MASQUE in MASQ");
 
     companion object {
         fun of(stored: String?): KernelTransport =
@@ -98,6 +107,8 @@ data class KernelOptions(
     val masque: MasqueAccount? = null,
     /** Second identity for [KernelTransport.GOOL]; the first one rides outside. */
     val inner: WarpAccount? = null,
+    /** Second MASQUE enrolment, only used by [KernelTransport.MASQUE_MM]. */
+    val masqueInner: MasqueAccount? = null,
     val appSplit: AppSplit = AppSplit.OFF,
     /** Packages named by [appSplit]; ignored when it is [AppSplit.OFF]. */
     val splitApps: Set<String> = emptySet(),
@@ -218,6 +229,7 @@ object KernelConfig {
                         listOf(writeMasque(masque, options))
                     }
                 }
+                KernelTransport.MASQUE_MM -> error("MASQUE in MASQUE 由桥直接承载，不生成内核配置")
                 KernelTransport.GOOL -> writeNested(host, ports, v4, v6, account, options)
                 else -> {
                     // One junk profile for every outbound of this run: the edge
