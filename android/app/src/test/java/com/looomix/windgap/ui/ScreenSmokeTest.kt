@@ -124,6 +124,9 @@ class ScreenSmokeTest {
             onIpv6 = {},
             onDirectDomains = {},
             onProxyDomains = {},
+            onKernelTransport = {},
+            onAppSplit = {},
+            onSplitApps = {},
             onAutoBoot = {},
             onAutoConnect = {},
         )

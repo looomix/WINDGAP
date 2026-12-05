@@ -175,6 +175,9 @@ fun WindgapApp(state: UiState, vm: WindgapViewModel) {
                     onIpv6 = vm::setIpv6,
                     onDirectDomains = vm::setDirectDomains,
                     onProxyDomains = vm::setProxyDomains,
+                    onKernelTransport = vm::setKernelTransport,
+                    onAppSplit = vm::setAppSplit,
+                    onSplitApps = vm::setSplitApps,
                     onAutoBoot = vm::setAutoBoot,
                     onAutoConnect = vm::setAutoConnect,
                 )

@@ -15,7 +15,9 @@ import com.looomix.windgap.core.Endpoints
 import com.looomix.windgap.core.ExitInfo
 import com.looomix.windgap.core.KernelBackend
 import com.looomix.windgap.core.KernelConfig
+import com.looomix.windgap.core.AppSplit
 import com.looomix.windgap.core.KernelMode
+import com.looomix.windgap.core.KernelTransport
 import com.looomix.windgap.core.Paths
 import com.looomix.windgap.core.Probe
 import com.looomix.windgap.core.TunnelBackend
@@ -104,6 +106,11 @@ data class UiState(
     val ipv6: Boolean = false,
     val directDomains: String = "",
     val proxyDomains: String = "",
+    /** Kernel engine wire format: WireGuard or AmneziaWG. */
+    val kernelTransport: KernelTransport = KernelTransport.WIREGUARD,
+    /** Per-app routing preset plus the packages it names. */
+    val appSplit: AppSplit = AppSplit.OFF,
+    val splitApps: Set<String> = emptySet(),
     val autoBoot: Boolean = false,
     val autoConnect: Boolean = false,
     val favorites: Set<String> = emptySet(),
@@ -195,6 +202,9 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                 ipv6 = store.ipv6(),
                 directDomains = store.directDomains(),
                 proxyDomains = store.proxyDomains(),
+                kernelTransport = store.transport(),
+                appSplit = store.appSplit(),
+                splitApps = store.splitApps(),
                 autoBoot = store.autoBoot(),
                 autoConnect = store.autoConnect(),
                 favorites = store.favorites(),
@@ -400,6 +410,29 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         store.setIpv6(value)
         _state.update { it.copy(ipv6 = value) }
         log(if (value) "IPv6 双栈已开启，下次连接生效" else "已改为仅 IPv4，下次连接生效")
+    }
+
+    fun setKernelTransport(value: KernelTransport) {
+        store.setTransport(value)
+        _state.update { it.copy(kernelTransport = value) }
+        log("内核传输协议改为「${value.label}」，下次连接生效")
+    }
+
+    fun setAppSplit(value: AppSplit) {
+        store.setAppSplit(value)
+        _state.update { it.copy(appSplit = value) }
+        val hint = when {
+            value == AppSplit.OFF -> "全部应用走隧道"
+            _state.value.splitApps.isEmpty() -> "还没选应用，等同于全部应用"
+            else -> "${_state.value.splitApps.size} 个应用"
+        }
+        log("按应用分流改为「${value.label}」：$hint，下次连接生效")
+    }
+
+    fun setSplitApps(value: Set<String>) {
+        store.setSplitApps(value)
+        _state.update { it.copy(splitApps = value) }
+        log("已选 ${value.size} 个应用参与「${_state.value.appSplit.label}」，下次连接生效")
     }
 
     fun setDirectDomains(raw: String) {

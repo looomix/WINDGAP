@@ -165,6 +165,32 @@ class AccountStore(context: Context) {
         prefs.edit().putString(KEY_DIRECT_DOMAINS, value).apply()
     }
 
+    /** Wire format for the kernel engine: plain WireGuard or AmneziaWG. */
+    fun transport(): KernelTransport = KernelTransport.of(prefs.getString(KEY_TRANSPORT, null))
+
+    fun setTransport(value: KernelTransport) {
+        prefs.edit().putString(KEY_TRANSPORT, value.stored).apply()
+    }
+
+    /** Per-app routing preset, enforced by VpnService before the core sees a packet. */
+    fun appSplit(): AppSplit = AppSplit.of(prefs.getString(KEY_APP_SPLIT, null))
+
+    fun setAppSplit(value: AppSplit) {
+        prefs.edit().putString(KEY_APP_SPLIT, value.stored).apply()
+    }
+
+    /** Packages picked for [appSplit]; stored newline-separated, order kept. */
+    fun splitApps(): Set<String> =
+        (prefs.getString(KEY_SPLIT_APPS, null) ?: "")
+            .split('\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toCollection(LinkedHashSet())
+
+    fun setSplitApps(value: Set<String>) {
+        prefs.edit().putString(KEY_SPLIT_APPS, value.joinToString("\n")).apply()
+    }
+
     fun proxyDomains(): String = prefs.getString(KEY_PROXY_DOMAINS, null).orEmpty()
 
     fun setProxyDomains(value: String) {
@@ -239,6 +265,9 @@ class AccountStore(context: Context) {
         const val KEY_ALLOW_LAN = "allow_lan"
         const val KEY_IPV6 = "ipv6"
         const val KEY_DIRECT_DOMAINS = "direct_domains"
+        const val KEY_TRANSPORT = "transport"
+        const val KEY_APP_SPLIT = "app_split"
+        const val KEY_SPLIT_APPS = "split_apps"
         const val KEY_PROXY_DOMAINS = "proxy_domains"
         const val KEY_AUTO_BOOT = "auto_boot"
         const val KEY_AUTO_CONNECT = "auto_connect"

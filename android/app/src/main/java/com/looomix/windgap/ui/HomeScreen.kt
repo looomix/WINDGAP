@@ -37,6 +37,8 @@ import com.looomix.windgap.Phase
 import com.looomix.windgap.Transport
 import com.looomix.windgap.UiState
 import com.looomix.windgap.core.Endpoints
+import com.looomix.windgap.core.Engine
+import com.looomix.windgap.core.KernelTransport
 import kotlinx.coroutines.delay
 
 @Composable
@@ -212,7 +214,15 @@ private fun TransportCard(state: UiState) {
     var open by remember { mutableStateOf(true) }
     val rows = listOf(
         Transport("WireGuard", true, state.transport),
-        Transport("AWG", false, "开发中"),
+        Transport(
+            "AWG",
+            state.engine == Engine.KERNEL,
+            if (state.engine == Engine.KERNEL && state.kernelTransport == KernelTransport.AWG) {
+                "已选中 · 内核"
+            } else {
+                "内核模式可选"
+            },
+        ),
         Transport("GOOL", false, "开发中"),
         Transport("MASQUE", false, "开发中"),
         Transport("MASQUE H2", false, "开发中"),

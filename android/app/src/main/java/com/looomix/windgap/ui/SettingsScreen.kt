@@ -41,9 +41,11 @@ import com.looomix.windgap.BuildConfig
 import com.looomix.windgap.Phase
 import com.looomix.windgap.ThemeMode
 import com.looomix.windgap.UiState
+import com.looomix.windgap.core.AppSplit
 import com.looomix.windgap.core.Endpoints
 import com.looomix.windgap.core.Engine
 import com.looomix.windgap.core.KernelMode
+import com.looomix.windgap.core.KernelTransport
 import com.looomix.windgap.core.Probe
 
 @Composable
@@ -61,6 +63,9 @@ fun SettingsScreen(
     onIpv6: (Boolean) -> Unit,
     onDirectDomains: (String) -> Unit,
     onProxyDomains: (String) -> Unit,
+    onKernelTransport: (KernelTransport) -> Unit,
+    onAppSplit: (AppSplit) -> Unit,
+    onSplitApps: (Set<String>) -> Unit,
     onAutoBoot: (Boolean) -> Unit,
     onAutoConnect: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -78,6 +83,7 @@ fun SettingsScreen(
     var directText by remember { mutableStateOf("") }
     var proxyOpen by remember { mutableStateOf(false) }
     var proxyText by remember { mutableStateOf("") }
+    var appsOpen by remember { mutableStateOf(false) }
 
     val kernel = state.engine == Engine.KERNEL
 
@@ -95,6 +101,26 @@ fun SettingsScreen(
                 value = state.engine.label,
                 hint = "在「模式」页切换；内核模式才有下面的端口与分流",
             )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+            Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                Text("传输协议", style = MaterialTheme.typography.bodyMedium, color = p.ink)
+                Spacer(Modifier.height(6.dp))
+                Segmented(
+                    options = KernelTransport.entries.map { it.stored to it.label },
+                    selected = state.kernelTransport.stored,
+                    onSelect = { onKernelTransport(KernelTransport.of(it)) },
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (state.kernelTransport == KernelTransport.AWG) {
+                        "AmneziaWG：同样的 WARP 握手，前面加随机垃圾包，专门对付识别 WireGuard 的网络。"
+                    } else {
+                        "WireGuard：最省电，能直连时优先用它。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = p.faint,
+                )
+            }
             Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
             ValueRow(
                 label = "本地代理端口",
@@ -168,6 +194,31 @@ fun SettingsScreen(
         }
 
         // ---- endpoint ------------------------------------------------------
+        SectionCard("按应用分流") {
+            Segmented(
+                options = AppSplit.entries.map { it.stored to it.label },
+                selected = state.appSplit.stored,
+                onSelect = { onAppSplit(AppSplit.of(it)) },
+            )
+            Spacer(Modifier.height(10.dp))
+            ValueRow(
+                label = "应用列表",
+                value = if (state.appSplit == AppSplit.OFF) "不限制" else "${state.splitApps.size} 个应用",
+                hint = when {
+                    state.appSplit == AppSplit.OFF -> "所有应用都走隧道；选中后可选白名单或黑名单"
+                    state.splitApps.isEmpty() -> "未选任何应用时等同于不限制"
+                    else -> "改完下次连接生效"
+                },
+                onClick = if (state.appSplit == AppSplit.OFF) null else ({ appsOpen = true }),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "分流由系统 VPN 接口在进隧道前完成，和内核里的域名规则互不影响；系统应用默认不列出。",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.faint,
+            )
+        }
+
         SectionCard("接入点") {
             Endpoints.all.forEach { endpoint ->
                 val on = endpoint.host == state.endpointHost
@@ -295,6 +346,17 @@ fun SettingsScreen(
                 }
                 OutlineButton("清空日志", warn = false, onClick = onClearLogs)
             }
+        }
+
+        if (appsOpen) {
+            AppPickerDialog(
+                selected = state.splitApps,
+                onConfirm = {
+                    onSplitApps(it)
+                    appsOpen = false
+                },
+                onDismiss = { appsOpen = false },
+            )
         }
 
         SectionCard("关于") {
@@ -474,6 +536,91 @@ fun SettingsScreen(
         )
     }
 }
+
+@Composable
+private fun AppPickerDialog(
+    selected: Set<String>,
+    onConfirm: (Set<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalPalette.current
+    val ctx = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    var picked by remember { mutableStateOf(selected) }
+    val apps = remember {
+        runCatching {
+            val pm = ctx.packageManager
+            pm.getInstalledApplications(0)
+                .asSequence()
+                .filter { it.packageName != ctx.packageName }
+                .map { AppEntry(it.packageName, pm.getApplicationLabel(it).toString()) }
+                .sortedBy { it.label.lowercase() }
+                .toList()
+        }.getOrDefault(emptyList())
+    }
+    val shown = apps.filter { query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择应用（${picked.size}）") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("搜索应用名或包名") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = p.accent,
+                        unfocusedBorderColor = p.line,
+                    ),
+                )
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(320.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (shown.isEmpty()) {
+                        Text("没有匹配的应用", style = MaterialTheme.typography.bodySmall, color = p.faint)
+                    }
+                    shown.forEach { app ->
+                        val on = app.pkg in picked
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    picked = if (on) picked - app.pkg else picked + app.pkg
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .width(18.dp)
+                                    .height(18.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(if (on) p.accent else Color.Transparent)
+                                    .border(1.dp, if (on) p.accent else p.line, RoundedCornerShape(2.dp)),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(app.label, style = MaterialTheme.typography.bodyMedium, color = p.ink)
+                                Text(app.pkg, style = MaterialTheme.typography.bodySmall, color = p.faint)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(picked) }) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+private data class AppEntry(val pkg: String, val label: String)
 
 @Composable
 private fun DomainDialog(

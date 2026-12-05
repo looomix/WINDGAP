@@ -16,6 +16,7 @@ fun diagnostics(state: UiState): String = buildString {
     appendLine("phase=${state.phase} engine=${state.engineName}")
     appendLine("endpoint=${state.endpointHost}:${state.port} identities=${state.identities}")
     appendLine("kernel_mode=${state.kernelMode.stored} port=${state.proxyPort} lan=${state.allowLan} v6=${state.ipv6}")
+    appendLine("wire=${state.kernelTransport.stored} split=${state.appSplit.stored}/${state.splitApps.size}")
     appendLine("exit=${state.exitIp ?: "-"} loc=${state.exitCountry ?: "-"} rtt=${state.latencyMs ?: "-"}")
     appendLine("rx=${state.rxBytes} tx=${state.txBytes}")
     appendLine("account=${state.account?.accountId ?: "-"}")

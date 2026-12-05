@@ -10,6 +10,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.looomix.windgap.core.AccountStore
+import com.looomix.windgap.core.AppSplitPlan
 import com.looomix.windgap.core.CoreSnapshot
 import com.looomix.windgap.core.CoreState
 import com.looomix.windgap.core.KernelConfig
@@ -97,6 +98,9 @@ class KernelVpnService : VpnService() {
                 mode = store.kernelMode(),
                 directDomains = KernelConfig.parseDomains(store.directDomains()),
                 proxyDomains = KernelConfig.parseDomains(store.proxyDomains()),
+                transport = store.transport(),
+                appSplit = store.appSplit(),
+                splitApps = store.splitApps(),
             )
 
             val builder = Builder()
@@ -122,7 +126,12 @@ class KernelVpnService : VpnService() {
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                // Self stays outside the tunnel in every preset: the core's own
+                // WARP sockets must not be routed back into the TUN it feeds.
                 runCatching { builder.addDisallowedApplication(packageName) }
+                val plan = AppSplitPlan.of(packageName, options.appSplit, options.splitApps)
+                plan.allowed.forEach { pkg -> runCatching { builder.addAllowedApplication(pkg) } }
+                plan.blocked.forEach { pkg -> runCatching { builder.addDisallowedApplication(pkg) } }
             }
 
             val fd = builder.establish()

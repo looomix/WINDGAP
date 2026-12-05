@@ -3,6 +3,7 @@ package com.looomix.windgap
 import com.looomix.windgap.core.KernelConfig
 import com.looomix.windgap.core.KernelMode
 import com.looomix.windgap.core.KernelOptions
+import com.looomix.windgap.core.KernelTransport
 import com.looomix.windgap.core.WarpAccount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +35,43 @@ class KernelConfigTest {
         fd: Int = 21,
         options: KernelOptions = KernelOptions(mode = mode),
     ) = KernelConfig.build(account, "162.159.192.1", fd, options)
+
+    @Test
+    fun awgAddsJunkOptionsToEveryOutbound() {
+        val cfg = build(options = KernelOptions(transport = KernelTransport.AWG))
+        assertEquals(
+            "each WARP port is its own outbound, so each needs the junk profile",
+            4,
+            Regex("amnezia-wg-option:").findAll(cfg).count(),
+        )
+        val jc = Regex("jc: (\\d+)").find(cfg)!!.groupValues[1].toInt()
+        val jmin = Regex("jmin: (\\d+)").find(cfg)!!.groupValues[1].toInt()
+        val jmax = Regex("jmax: (\\d+)").find(cfg)!!.groupValues[1].toInt()
+        assertTrue("jc out of the desktop range: $jc", jc in 4..6)
+        assertTrue("jmin out of the desktop range: $jmin", jmin in 10..50)
+        assertTrue("jmax must stay above jmin: $jmin / $jmax", jmax > jmin)
+        assertTrue("jmax spread out of range", jmax - jmin in 20..100)
+    }
+
+    @Test
+    fun awgKeepsTheHandshakeByteIdenticalToWireGuard() {
+        // Verified against the real edge: the v3 device with the library's
+        // default header types never gets a handshake response from WARP, so
+        // the config must pin the standard types and zero padding.
+        val cfg = build(options = KernelOptions(transport = KernelTransport.AWG))
+        listOf("version: 3", "s1: 0", "s2: 0", "s3: 0", "s4: 0").forEach {
+            assertTrue("missing $it", cfg.contains(it))
+        }
+        // One outbound per WARP port, so each constant appears once per outbound.
+        assertEquals(4, Regex("h1: \"1\"").findAll(cfg).count())
+        assertEquals(4, Regex("h4: \"4\"").findAll(cfg).count())
+    }
+
+    @Test
+    fun plainWireGuardCarriesNoJunkOptions() {
+        val cfg = build(options = KernelOptions(transport = KernelTransport.WIREGUARD))
+        assertFalse(cfg.contains("amnezia-wg-option"))
+    }
 
     @Test
     fun descriptorAndEndpointReachTheCore() {

@@ -16,6 +16,41 @@ enum class KernelMode(val stored: String, val label: String) {
     }
 }
 
+/**
+ * Which wire format the core speaks to the WARP edge.
+ *
+ * [AWG] is AmneziaWG: the same WireGuard handshake with junk packets and
+ * padded init frames in front of it, which the edge silently drops and a DPI
+ * box sees as noise. mihomo carries the implementation itself
+ * (`amnezia-wg-option` on the wireguard outbound), so this is a config switch,
+ * not a second engine.
+ */
+enum class KernelTransport(val stored: String, val label: String) {
+    WIREGUARD("wg", "WireGuard"),
+    AWG("awg", "AWG");
+
+    companion object {
+        fun of(stored: String?): KernelTransport =
+            entries.firstOrNull { it.stored == stored } ?: WIREGUARD
+    }
+}
+
+/**
+ * Per-app routing. Both presets are enforced by [android.net.VpnService]
+ * itself, before a single packet reaches the core, so they work the same for
+ * every transport.
+ */
+enum class AppSplit(val stored: String, val label: String) {
+    OFF("off", "全部应用"),
+    ONLY("only", "仅选中的应用"),
+    EXCEPT("except", "除选中的应用");
+
+    companion object {
+        fun of(stored: String?): AppSplit =
+            entries.firstOrNull { it.stored == stored } ?: OFF
+    }
+}
+
 /** Everything the settings page can change about the core's behaviour. */
 data class KernelOptions(
     /** Local mixed HTTP/SOCKS port, LAN-reachable only when [allowLan] is on. */
@@ -29,6 +64,10 @@ data class KernelOptions(
     /** Ports the core may try, one outbound each. */
     val ports: List<Int> = Endpoints.ports,
     val mtu: Int = 1500,
+    val transport: KernelTransport = KernelTransport.WIREGUARD,
+    val appSplit: AppSplit = AppSplit.OFF,
+    /** Packages named by [appSplit]; ignored when it is [AppSplit.OFF]. */
+    val splitApps: Set<String> = emptySet(),
 )
 
 /**
@@ -110,6 +149,10 @@ object KernelConfig {
             appendLine("    - 1.0.0.1")
             appendLine()
             appendLine("proxies:")
+            // One junk profile for every outbound of this run: the edge drops
+            // unknown packets, so the only thing the numbers change is what a
+            // middlebox sees. Desktop regenerates them each connect; so do we.
+            val awg = if (options.transport == KernelTransport.AWG) AwgJunk.random() else null
             ports.forEach { port ->
                 appendLine("  - name: warp-$port")
                 appendLine("    type: wireguard")
@@ -126,6 +169,7 @@ object KernelConfig {
                 appendLine("    remote-dns-resolve: true")
                 appendLine("    dns:")
                 appendLine("      - 1.1.1.1")
+                if (awg != null) awg.writeTo(this)
             }
             appendLine()
             appendLine("proxy-groups:")
@@ -173,6 +217,56 @@ object KernelConfig {
             KernelMode.CUSTOM, KernelMode.GLOBAL -> Unit
         }
         add("MATCH,PROXY")
+    }
+
+    /**
+     * AmneziaWG's handshake camouflage: `jc` junk packets of `jmin..jmax` bytes
+     * are sent before the real init frame. Ranges are the ones the desktop
+     * client uses, so both builds look the same on the wire.
+     */
+    data class AwgJunk(val jc: Int, val jmin: Int, val jmax: Int) {
+
+        /**
+         * Emits the option block. `version: 3` picks mihomo's amneziawg-go
+         * device; `s1..s4 = 0` and `h1..h4 = 1..4` keep the handshake and
+         * data frames byte-identical to plain WireGuard, so the only change on
+         * the wire is the junk in front of them. That combination is the one
+         * verified against the real WARP edge: with the library's default
+         * header types the edge never answers, because Cloudflare is not an
+         * AmneziaWG server and only tolerates the noise, not a rewritten
+         * handshake type.
+         */
+        fun writeTo(sb: StringBuilder) {
+            sb.appendLine("    amnezia-wg-option:")
+            sb.appendLine("      version: 3")
+            sb.appendLine("      jc: $jc")
+            sb.appendLine("      jmin: $jmin")
+            sb.appendLine("      jmax: $jmax")
+            sb.appendLine("      s1: 0")
+            sb.appendLine("      s2: 0")
+            sb.appendLine("      s3: 0")
+            sb.appendLine("      s4: 0")
+            sb.appendLine("      h1: \"1\"")
+            sb.appendLine("      h2: \"2\"")
+            sb.appendLine("      h3: \"3\"")
+            sb.appendLine("      h4: \"4\"")
+        }
+
+        companion object {
+            const val JC_MIN = 4
+            const val JC_MAX = 6
+            const val JMIN_MIN = 10
+            const val JMIN_MAX = 50
+            const val SPAN_MIN = 20
+            const val SPAN_MAX = 100
+
+            fun random(random: kotlin.random.Random = kotlin.random.Random.Default): AwgJunk {
+                val jc = JC_MIN + random.nextInt(JC_MAX - JC_MIN + 1)
+                val jmin = JMIN_MIN + random.nextInt(JMIN_MAX - JMIN_MIN + 1)
+                val jmax = jmin + SPAN_MIN + random.nextInt(SPAN_MAX - SPAN_MIN + 1)
+                return AwgJunk(jc, jmin, jmax)
+            }
+        }
     }
 
     /** Splits a user-typed list ("a.com, b.com  c.com") into clean suffixes. */
