@@ -407,14 +407,17 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Polls until the engine proves it carries traffic. Six seconds is well past
-     * one WARP round trip; the kernel gets longer because its first start also
-     * parses a config and spins up listeners, and its probe even performs a
-     * handshake before answering.
+     * Polls until the engine proves it carries traffic. The budget is measured
+     * against elapsed wall time, not poll rounds: [ready] can block on the
+     * core's own delay probe for several seconds per call, so a round count
+     * would either strand a slow-but-live handshake or hang past the intended
+     * cap. The kernel gets the longest budget because its first start also
+     * parses a config, spins up listeners, and for GOOL chains two WARP
+     * handshakes before the data plane answers.
      */
     private suspend fun awaitHandshake(waitMillis: Long): Boolean {
-        val rounds = (waitMillis / 400).toInt()
-        repeat(rounds) {
+        val started = System.currentTimeMillis()
+        while (System.currentTimeMillis() - started < waitMillis) {
             delay(400)
             // ready() hits the core's loopback controller, so it must not run
             // on the main dispatcher.
@@ -429,7 +432,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val WARP_READY_WAIT = 6_000L
-        const val KERNEL_READY_WAIT = 25_000L
+        const val KERNEL_READY_WAIT = 60_000L
         const val MM_NEST_READY_WAIT = 60_000L
         const val SERIES_POINTS = 60
     }

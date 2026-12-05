@@ -124,10 +124,18 @@ class KernelBackend(context: Context) : TunnelBackend {
     override fun latencyMs(): Long? = lastLatency
 
     /**
-     * Asks the core to fetch Cloudflare's trace endpoint through the tunnel. The
-     * app itself is excluded from the TUN (its own upstream sockets must not be
-     * recaptured), so a direct request would report the carrier address — the
-     * exact wrong answer the previous build printed in kernel mode.
+     * Asks the core to fetch the exit address through the tunnel's own proxy
+     * port. The app itself is excluded from the TUN (its own upstream sockets
+     * must not be recaptured), so a direct request would report the carrier
+     * address — the exact wrong answer the previous build printed in kernel
+     * mode.
+     *
+     * More than one source is walked before giving up. The data plane has
+     * already been proven by [ready], so a single endpoint being briefly
+     * blocked, 403'd or slow through this carrier is not the same as having no
+     * exit; Cloudflare's trace in particular can be unreachable on some mobile
+     * networks while the tunnel itself carries traffic fine. The desktop client
+     * probes the same kind of multi-source list through the mixed port.
      */
     override fun exitInfo(): ExitInfo? = runCatching {
         // The nest has no mixed port to route a trace request through, so a
@@ -135,10 +143,15 @@ class KernelBackend(context: Context) : TunnelBackend {
         if (AccountStore(appContext).transport() == KernelTransport.MASQUE_MM) return null
         val port = coreProxyPort()
         val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
+        probeTrace(proxy) ?: probeIpify(proxy)
+    }.getOrNull()
+
+    /** Cloudflare trace: carries both the exit IP and its country/colo code. */
+    private fun probeTrace(proxy: Proxy): ExitInfo? {
         val conn = (URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy)
                 as HttpURLConnection).apply {
-            connectTimeout = 6_000
-            readTimeout = 6_000
+            connectTimeout = 5_000
+            readTimeout = 5_000
         }
         val body = try {
             if (conn.responseCode != 200) return null
@@ -153,8 +166,37 @@ class KernelBackend(context: Context) : TunnelBackend {
             }
             .toMap()
         val ip = map["ip"] ?: return null
-        ExitInfo(ip, map["loc"])
-    }.getOrNull()
+        if (!isIpLiteral(ip)) return null
+        return ExitInfo(ip, map["loc"])
+    }
+
+    /** Non-Cloudflare echo: answers with the bare address; no country code. */
+    private fun probeIpify(proxy: Proxy): ExitInfo? {
+        val conn = (URL("https://api.ipify.org").openConnection(proxy)
+                as HttpURLConnection).apply {
+            connectTimeout = 5_000
+            readTimeout = 5_000
+        }
+        val body = try {
+            if (conn.responseCode != 200) return null
+            conn.inputStream.bufferedReader().use { it.readText().trim() }
+        } finally {
+            conn.disconnect()
+        }
+        if (!isIpLiteral(body)) return null
+        return ExitInfo(body, null)
+    }
+
+    private fun isIpLiteral(value: String): Boolean {
+        if (value.isBlank() || value.length > 45) return false
+        return IPV4_REGEX.matches(value) || value.count { it == ':' } >= 2
+    }
+
+    private val IPV4_REGEX = Regex(
+        "^(25[0-5]|2[0-4]\\d|1?\\d?\\d)\\." +
+            "(25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.".repeat(2) +
+            "(25[0-5]|2[0-4]\\d|1?\\d?\\d)$",
+    )
 
     override fun failureReason(): String? {
         val snap = CoreState.read(appContext)
