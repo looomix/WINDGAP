@@ -145,6 +145,9 @@ class KernelVpnService : VpnService() {
             runCatching {
                 File(filesDir, "core-config.yaml").writeText(config)
             }
+            // Fresh run log: the tail of it is what we hand users when the
+            // tunnel misbehaves.
+            runCatching { File(filesDir, "core.log").writeText("") }
 
             try {
                 Wgbridge.start(config.toByteArray())
@@ -155,10 +158,34 @@ class KernelVpnService : VpnService() {
                 return
             }
             CoreState.write(this, CoreSnapshot(running = true, pid = android.os.Process.myPid(), since = System.currentTimeMillis()))
+            watchCoreLog()
         } catch (t: Throwable) {
             stopEngine("内核异常：${humanize(t)}")
             stopSelf()
         }
+    }
+
+    /**
+     * mihomo logs a dead packet device instead of returning it: the config
+     * parses, the proxy port opens, the exit probe answers, and every app
+     * socket is dropped. Read the core log back right after start and turn that
+     * line into a visible failure instead of a tunnel that lies.
+     */
+    private fun watchCoreLog() {
+        Thread {
+            val log = runCatching {
+                Thread.sleep(1500)
+                Wgbridge.drainLogs()
+            }.getOrDefault("")
+            if (log.isBlank()) return@Thread
+            runCatching { File(filesDir, "core.log").appendText(log.trimEnd() + "\n") }
+            val tunError = log.lineSequence().firstOrNull { it.contains("Start TUN listening error") }
+            val reason = tunError?.substringAfter("error:", "")?.trim()
+            if (!reason.isNullOrBlank()) {
+                stopEngine("内核 TUN 未启动：$reason")
+                stopSelf()
+            }
+        }.start()
     }
 
     private fun stopEngine(reason: String?) {
@@ -208,7 +235,7 @@ class KernelVpnService : VpnService() {
         builder
             .setContentTitle("WINDGAP 内核正在运行")
             .setContentText("流量由 mihomo 接管")
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_windgap)
             .setContentIntent(open)
             .setOngoing(true)
         return builder.build()

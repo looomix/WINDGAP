@@ -1,6 +1,9 @@
 package com.looomix.windgap.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
@@ -39,7 +42,7 @@ import com.looomix.windgap.Phase
 import com.looomix.windgap.UiState
 import com.looomix.windgap.WindgapViewModel
 
-private val TABS = listOf("首页", "模式", "设置", "日志")
+private val TABS = listOf("首页", "模式", "设置", "日志", "关于")
 
 /**
  * Shell: brand bar, underline tabs, one screen below. The VPN consent round trip
@@ -175,7 +178,14 @@ fun WindgapApp(state: UiState, vm: WindgapViewModel) {
                     onAutoBoot = vm::setAutoBoot,
                     onAutoConnect = vm::setAutoConnect,
                 )
-                else -> LogsScreen(state = state, onClear = vm::clearLogs)
+                3 -> LogsScreen(state = state, onClear = vm::clearLogs)
+                else -> AboutScreen(
+                    state = state,
+                    onDiagnostics = {
+                        val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clip.setPrimaryClip(ClipData.newPlainText("WINDGAP diag", diagnostics(state)))
+                    },
+                )
             }
         }
     }

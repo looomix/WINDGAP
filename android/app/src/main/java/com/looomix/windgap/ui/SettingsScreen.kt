@@ -290,20 +290,8 @@ fun SettingsScreen(
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlineButton("复制诊断", warn = false) {
-                    val diag = buildString {
-                        appendLine("WINDGAP Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                        appendLine("abi=${Build.SUPPORTED_ABIS.firstOrNull() ?: "-"} sdk=${Build.VERSION.SDK_INT}")
-                        appendLine("phase=${state.phase} engine=${state.engineName}")
-                        appendLine("endpoint=${state.endpointHost}:${state.port} identities=${state.identities}")
-                        appendLine("kernel=${state.kernelMode.stored} port=${state.proxyPort} lan=${state.allowLan} v6=${state.ipv6}")
-                        appendLine("exit=${state.exitIp ?: "-"} loc=${state.exitCountry ?: "-"} rtt=${state.latencyMs ?: "-"}")
-                        appendLine("rx=${state.rxBytes} tx=${state.txBytes}")
-                        appendLine("account=${state.account?.accountId ?: "-"}")
-                        appendLine("--- log ---")
-                        state.logs.forEach { appendLine("${it.at} ${it.text}") }
-                    }
                     val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clip.setPrimaryClip(ClipData.newPlainText("WINDGAP diag", diag))
+                    clip.setPrimaryClip(ClipData.newPlainText("WINDGAP diag", diagnostics(state)))
                 }
                 OutlineButton("清空日志", warn = false, onClick = onClearLogs)
             }
@@ -525,22 +513,3 @@ private fun DomainDialog(
 
 private fun countOf(raw: String): Int =
     raw.split(',', '\n', ' ').count { it.isNotBlank() }
-
-@Composable
-private fun OutlineButton(label: String, warn: Boolean, onClick: () -> Unit) {
-    val p = LocalPalette.current
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(3.dp))
-            .border(1.dp, if (warn) p.warn else p.line, RoundedCornerShape(3.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (warn) p.warn else p.chipText,
-        )
-    }
-}

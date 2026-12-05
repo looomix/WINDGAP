@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
@@ -258,40 +259,47 @@ fun TabBar(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     }
 }
 
+/**
+ * The brand mark: a pine tile with the top-right corner stepped away and a
+ * single wind stroke cut through it.
+ *
+ * The geometry is the same one tools/mklogo uses for logo.ico and the Android
+ * launcher PNGs (unit square, corner radius 0.10, step at 0.78/0.18 and
+ * 0.90/0.34, stroke 0.105 with round caps), so the header, the launcher icon,
+ * and the exe icon are one drawing, not three lookalikes.
+ */
 @Composable
 fun BrandMark(size: Int = 22, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
     Canvas(modifier.size(size.dp)) {
         val s = this.size.minDimension
-        val cut = s * 0.22f
+        val r = s * 0.10f
         val path = Path().apply {
-            moveTo(cut, 0f)
-            lineTo(s - cut, 0f)
-            lineTo(s, cut)
-            lineTo(s, s - cut)
-            lineTo(s - cut, s)
-            lineTo(cut, s)
-            lineTo(0f, s - cut)
-            lineTo(0f, cut)
+            moveTo(r, 0f)
+            lineTo(s * 0.78f, 0f)
+            lineTo(s * 0.78f, s * 0.18f)
+            lineTo(s * 0.90f, s * 0.18f)
+            lineTo(s * 0.90f, s * 0.34f)
+            lineTo(s, s * 0.34f)
+            lineTo(s, s - r)
+            quadraticTo(s, s, s - r, s)
+            lineTo(r, s)
+            quadraticTo(0f, s, 0f, s - r)
+            lineTo(0f, r)
+            quadraticTo(0f, 0f, r, 0f)
             close()
         }
         drawPath(path, p.accent)
-        // Two wind strokes notched out of the block: the desktop mark, simplified
-        // to what survives at 22dp.
-        val w = s * 0.1f
-        drawLine(
+        val stroke = Path().apply {
+            moveTo(s * 0.18f, s * 0.70f)
+            lineTo(s * 0.40f, s * 0.30f)
+            lineTo(s * 0.56f, s * 0.56f)
+            lineTo(s * 0.74f, s * 0.24f)
+        }
+        drawPath(
+            path = stroke,
             color = p.card,
-            start = Offset(s * 0.22f, s * 0.40f),
-            end = Offset(s * 0.70f, s * 0.40f),
-            strokeWidth = w,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = p.card,
-            start = Offset(s * 0.32f, s * 0.62f),
-            end = Offset(s * 0.78f, s * 0.62f),
-            strokeWidth = w,
-            cap = StrokeCap.Round,
+            style = Stroke(width = s * 0.105f, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
 }
@@ -479,6 +487,26 @@ fun ValueRow(
             style = MaterialTheme.typography.bodyMedium,
             color = if (onClick != null) p.accent else p.dim,
             maxLines = 1,
+        )
+    }
+}
+
+/** Outlined action used by the settings and about cards. */
+@Composable
+fun OutlineButton(label: String, warn: Boolean = false, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(3.dp))
+            .border(1.dp, if (warn) p.warn else p.line, RoundedCornerShape(3.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (warn) p.warn else p.chipText,
         )
     }
 }

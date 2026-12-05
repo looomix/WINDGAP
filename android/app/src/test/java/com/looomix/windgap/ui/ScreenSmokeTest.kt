@@ -104,6 +104,11 @@ class ScreenSmokeTest {
     }
 
     @Test
+    fun about() = compose("about", dark = false) {
+        AboutScreen(state = up, onDiagnostics = {})
+    }
+
+    @Test
     fun settings() = compose("settings", dark = true) {
         SettingsScreen(
             state = up,

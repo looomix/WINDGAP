@@ -38,6 +38,7 @@
 | 测速选路 | 支持 | 支持，设置页一键选最快 |
 | 手动接入点 | 支持 | 支持，`host:port` |
 | 多身份 | 账号轮换 | 多身份保存，失败自动切换 |
+| 关于页 | 版本、内核、许可、更新检查、远程控制、项目链接、免责声明 | 同样的卡片，去掉远程控制（安卓端没有控制服务可对接） |
 | 界面 | walk 自绘 + GDI | Compose |
 
 WARP 直连引擎只走一条闭环：轻、省电、默认。内核模式把 mihomo 用 gomobile 编译进 `app/libs/wgbridge.aar`，
@@ -57,6 +58,48 @@ WARP 直连引擎只走一条闭环：轻、省电、默认。内核模式把 mi
 
 出口 IP 在两张引擎下都是真实值：内核模式经内核的混合端口（`127.0.0.1:7890` 或自定义）发起
 `cdn-cgi/trace`，直连模式因为应用本身在隧道内，直接请求即可。
+
+### 1.4.3：TUN 被 packages.xml 权限拒绝打断
+
+1.4.2 修掉 gVisor 缺失后，下一处 TUN 启动错误被日志直接暴露出来：
+
+```
+内核 TUN 未启动：build android rules: read packages list: open /data/system/packages.xml: permission denied
+```
+
+原因：不带 `cmfa` 标签编译时，mihomo 会启动它内部的安卓包管理器，直接读
+`/data/system/packages.xml`；普通第三方应用没有这个文件的权限，TUN 随之中止。
+包名分流规则本应用并不使用，因此桥改用 `-tags "with_gvisor,cmfa"` 编译，跳过这个内部扫描器
+（与 CMFA 在安卓上的嵌入方式一致）。校验：新 `libgojni.so` 中 `packages.xml` 引用为 0。
+
+### 1.4.2：内核模式「已连通但无网络」
+
+1.4.1 的内核模式只有探测流量能过，App 自身流量全被丢进黑洞。原因不在配置也不在 WARP 账号：
+mihomo 的 TUN 栈指定为 gVisor，而打包进 App 的 `wgbridge.aar` 编译时没带 `-tags with_gvisor`，
+gVisor 根本没有被编进库里。mihomo 遇到这种情况只打一行
+`Start TUN listening error: gVisor is not included in this build`，然后照常开着代理端口继续跑，
+`hub.Parse` 返回成功——于是 App 显示「已连通」、出口 IP 和延迟都正常，但没有一个包进入隧道。
+
+- 桥改用 `gomobile bind -tags with_gvisor` 重新编译；`libgojni.so` 里 gVisor 符号从 6 条（只剩错误文案）增加到 1.5 万条。
+- 桥新增 `DrainLogs()`：`KernelVpnService` 在 `start()` 后 1.5 秒回读内核日志，把 `core.log` 落盘，
+  一旦出现 `Start TUN listening error` 就以「内核 TUN 未启动：<原因>」停下并把原因显示在首页，
+  不再让一个死掉的 TUN 冒充连接成功。
+- `dns-hijack` 补上 `tcp://any:53`，解析器 UDP 超时改走 TCP 时不会漏掉劫持。
+- 协议矩阵里 AWG / GOOL / MASQUE 系不再写「桌面版专有」，改为「开发中」：这些协议在 Android 上能实现
+  （参考实现就是把 mihomo、amneziawg-go 与 MASQUE 引擎一起用 gomobile 编进 so），
+  只是要把对应的 Go 引擎移植进桥，不是平台限制。
+- `CoreBuildTagTest` 守住这条线：`bridge/README.md` 与 CI 里缺 `-tags with_gvisor` 就红。
+
+### 1.4.1：关于页与统一标识
+
+- 新增「关于」页：本程序（版本 / 构建 / 内核 mihomo 版本 / 内核许可 / 协议引擎 / 设备 ABI）、
+  客户端更新（查 GitHub 最新 Release，比对当前版本）、项目链接（主页、发布页、反馈、第三方声明、GPL 全文、内核来源）、
+  开源与许可说明、免责声明、复制诊断。
+  `KERNEL_VERSION` 是常量，`KernelVersionTest` 会读 `bridge/go.mod` 校验，避免关于页显示的版本与实际内核脱节。
+- 标识统一：`tools/mklogo` 现在同时产出 `assets/logo.png`、`logo.ico` 与
+  `res/mipmap-*/ic_launcher{,_round,_foreground}.png`，界面里的 `BrandMark` 用同一套几何重绘
+  （切角位置 0.78/0.18、0.90/0.34，圆角 0.10，笔画 0.105 圆头）。
+  旧的八边形图标、三斜杠矢量、`mipmap-anydpi` 冗余定义全部删除，避免不同启动器取到不同图标。
 
 ## 构建
 
@@ -87,6 +130,7 @@ adb install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk   # 按手机
 app/src/main/java/com/looomix/windgap/
 ├── MainActivity.kt          单 Activity，主题跟随设置
 ├── WindgapViewModel.kt      隧道状态机、注册、统计轮询、日志环形缓冲
+├── BootReceiver.kt          开机自启（仅内核引擎）
 ├── core/
 │   ├── Endpoints.kt         接入点表与端口候选
 │   ├── Paths.kt             探测顺序：先扫默认端口再换端口
@@ -94,13 +138,21 @@ app/src/main/java/com/looomix/windgap/
 │   ├── ConfigImport.kt      wg-quick / JSON 导入
 │   ├── WarpRegistrar.kt     WARP 注册接口（对端公钥固定）
 │   ├── WgConfig.kt          wg-quick 文本生成与脱敏
-│   └── TunnelController.kt  GoBackend 封装 + 握手探测
+│   ├── TunnelController.kt  GoBackend 封装 + 握手探测
+│   ├── TunnelBackend.kt     引擎抽象：ready / latency / exitInfo / transport
+│   ├── KernelConfig.kt      mihomo 配置生成与分流规则
+│   ├── KernelBackend.kt     controller 判活、经代理取出口
+│   ├── CoreState.kt         跨进程运行状态
+│   └── Build.kt             内核版本常量（关于页显示）
 └── ui/
     ├── Theme.kt             双主题调色板与字体
     ├── Components.kt        卡片、八边形连接键、分段选择、标签栏
     ├── HomeScreen.kt        连接键 + 会话 + 流量 + 接入点
     ├── LogsScreen.kt        可筛选、可复制的运行日志
+    ├── ModeScreen.kt        连接模式、节点表、测速、收藏
     ├── SettingsScreen.kt    接入点、外观、设备、关于
+    ├── AboutScreen.kt       本程序、更新检查、项目链接、免责声明
+    ├── Diagnostics.kt       复制诊断用的那段文本（设置页与关于页共用）
     └── WindgapApp.kt        品牌栏、标签栏、VPN 授权流程
 ```
 
@@ -112,11 +164,20 @@ app/src/main/java/com/looomix/windgap/
 - `WarpRegistrarTest`：注册响应的扁平/带壳/错误三种形状、对端公钥不匹配时拒绝、配置能被后端解析。
 - `ImportAndPathsTest`：wg-quick 与 JSON 导入、IPv6/DNS 主机名解析、探测顺序与预算。
 - `ProbeAndPortTest`：`host:port` 解析的合法与非法输入、固定端口排序、测速排序规则。
-- `ScreenSmokeTest`：在 Robolectric 真实窗口里把首页/日志/设置按手机尺寸组合一遍，
+- `KernelConfigTest`：配置生成（端口外置、url-test 组、DNS 绑定、分流规则、自定义域名）。
+- `KernelVersionTest`：关于页展示的内核版本必须与 `bridge/go.mod` 一致。
+- `ScreenSmokeTest`：在 Robolectric 真实窗口里把首页/模式/设置/日志/关于按手机尺寸组合一遍，
   捕捉编译器看不到的问题（资源缺失、主题读取、测量期异常）。
 
 ## 许可
 
 GPL-3.0，全文见仓库根目录 `LICENSE`。
+
+## 免责声明
+
+完整条款见仓库根目录 [README 的「免责声明与合规提示」](../README.md#免责声明与合规提示)，
+应用内「关于 → 免责声明」是同一份要点的精简版。要点：按「现状」提供、不担保可用性；
+请在所在地法律允许的前提下使用（部分地区对加密隧道/VPN 类工具要求登记、许可或明确禁止）；
+禁止用于违法用途；本程序不提供任何服务器出口，WARP 由 Cloudflare 提供；不收集遥测，配置与日志仅存本机。
 
 内核模式打包的 mihomo（GPL-3.0）与官方 `com.wireguard.android:tunnel`（Apache-2.0），WireGuard 名称与 Android 隧道库版权归 WireGuard LLC；界面基于 Jetpack Compose 与 AndroidX（Apache-2.0）；字体 Barlow 采用 SIL OFL 1.1。完整清单与桌面端依赖一并列在根目录 README 的「许可与致谢」。

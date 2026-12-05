@@ -200,9 +200,11 @@ private fun LegendDot(color: Color, label: String) {
 }
 
 /**
- * The transport matrix. The desktop build carries six ways to reach Cloudflare;
- * the phone core speaks WireGuard only, and saying so is more useful than
- * listing five rows that would fail on tap.
+ * The transport matrix. Desktop reaches Cloudflare six ways; the phone bind
+ * currently ships WireGuard only. Nothing here is impossible on Android -- the
+ * other five are separate Go engines (amneziawg-go, MASQUE over HTTP/3) that
+ * have to be compiled into the bridge and driven by the same TUN descriptor --
+ * so the rows read "开发中" rather than pretending the platform cannot do it.
  */
 @Composable
 private fun TransportCard(state: UiState) {
@@ -210,11 +212,11 @@ private fun TransportCard(state: UiState) {
     var open by remember { mutableStateOf(true) }
     val rows = listOf(
         Transport("WireGuard", true, state.transport),
-        Transport("AWG", false, "桌面版专有"),
-        Transport("GOOL", false, "桌面版专有"),
-        Transport("MASQUE", false, "桌面版专有"),
-        Transport("MASQUE H2", false, "桌面版专有"),
-        Transport("MASQUE in MASQUE", false, "桌面版专有"),
+        Transport("AWG", false, "开发中"),
+        Transport("GOOL", false, "开发中"),
+        Transport("MASQUE", false, "开发中"),
+        Transport("MASQUE H2", false, "开发中"),
+        Transport("MASQUE in MASQUE", false, "开发中"),
     )
 
     Column(

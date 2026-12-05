@@ -109,3 +109,54 @@ windgap/
 | [JUnit](https://junit.org/) / [Robolectric](https://robolectric.org/) | 两端单测与无设备界面冒烟 | EPL-1.0 / MIT |
 
 按「现状」提供，不对可用性、速度或适用性作任何承诺。
+
+## 免责声明与合规提示
+
+**请在安装、运行或分发本项目之前完整阅读本节。继续使用即视为已理解并接受以下全部内容。**
+
+### 1. 按「现状」提供，不作任何担保
+
+本软件及其源代码、二进制包、文档均按「现状」（AS IS）提供，不附带任何明示或默示的担保，包括但不限于对适销性、特定用途适用性、不侵权、可用性、连续性、速度、稳定性与数据完整性的担保。作者与贡献者不承诺软件无错误、不中断或能适配任何特定网络环境。详见 [LICENSE](LICENSE) 中 GPL-3.0 第 15、16 条。
+
+### 2. 合法使用是使用者的唯一前提
+
+本软件只在你自己的设备上配置一条加密隧道，本身不提供、不代理、不转售任何服务器或网络出口。是否可以使用、在何种场景下可以使用，取决于**你所在国家或地区**以及**你所在网络**的现行规定。
+
+- 不同司法辖区对加密隧道、代理与 VPN 类工具的规定差异很大：有的允许个人自由使用，有的要求服务提供者在境内登记、取得许可或仅限企业自用，有的对提供、推广、经营相关服务设有明确禁止或刑事条款，也有国家对出入境、居留与雇佣场景中的相关使用另作审查。**本项目不构成任何法律意见，也不会替你判断合规性。**
+- 如果你的所在地要求许可、备案或实名，请先完成相应手续再使用；如果所在地禁止此类工具，请不要安装或使用。
+- 部分企业、学校与组织的网络使用政策同样限制此类工具，请遵守你所在组织的规则。
+
+### 3. 禁止用途
+
+无论所在地法律如何规定，均不得将本软件用于：侵入、扫描、干扰他人网络与设备；规避司法或行政机关依法实施的措施；传播违法或侵权内容；侵犯他人知识产权、隐私或其他合法权益；从事欺诈、赌博、洗钱等犯罪活动；以及其他违反适用法律的行为。上述行为与本项目无关，责任由实施者自行承担。
+
+### 4. 第三方依赖与其可用性
+
+WARP 出口由 Cloudflare 提供，其可用性、速度、覆盖区域与使用政策完全由 Cloudflare 决定，本项目无法保证，也无权代为承诺；Psiphon 出口、mihomo 内核及其它组件同样由其上游维护者决定生命周期。上游服务变更、限流、停止或封锁都可能导致本软件部分或全部功能失效，这不构成缺陷担保范围内的违约。
+
+### 5. 出口管制与再出口
+
+本项目包含加密功能。部分国家或地区对加密软件的出口、再出口、进口或使用实施管制或制裁限制。你应自行确认获取、携带、传输与使用本软件不违反适用于你的出口管制与制裁法规；不得将本软件提供给受制裁国家、地区、实体或个人。
+
+### 6. 无数据收集，但日志由你掌握
+
+本软件不上报遥测、不收集浏览记录，不向任何第三方服务器发送设备标识。配置、账号与运行日志仅保存在本机（桌面版为用户数据目录，安卓版为应用私有目录），卸载即删除。日志可能包含端点地址、出口 IP 与时间戳，向外分享前请自行评估隐私影响。
+
+### 7. 名称、标识与第三方许可
+
+「WINDGAP」「风隙」名称与图标归本项目所有；未经许可不得用于暗示背书、认证或官方发行。第三方组件遵循各自许可证，逐项见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；本项目整体以 GPL-3.0 发布，分发二进制时须同时提供对应源代码与许可证全文。
+
+### 8. 责任限制与赔偿
+
+在适用法律允许的最大范围内，作者与贡献者不对因使用或无法使用本软件而产生的任何直接、间接、附带、特殊、惩罚性或后果性损失（包括数据丢失、业务中断、利润损失、法律后果）承担责任。若你违反上述条款或适用法律而引发第三方索赔，应由你自行承担并赔偿本项目维护者因此遭受的损失。
+
+### 9. 条款变更
+
+本免责声明可能随版本更新而调整，以仓库中最新版本为准；重大变更会在发布说明中提示。若你不同意变更后的条款，请停止使用并删除本软件。
+
+### 10. 联系
+
+合规问题、许可证问题或安全问题，请通过 [Issues](https://github.com/looomix/windgap/issues) 提出；涉及安全的漏洞请避免公开细节，先私下联系维护者。
+
+> **English summary.** WINDGAP is provided "as is", without warranty of any kind. It only configures an encrypted tunnel on your own device; it does not provide, resell, or operate any server. You are solely responsible for complying with the laws of your country and the policies of your network. Do not use it for unauthorized access, to evade lawful measures, or for any illegal purpose. Some jurisdictions regulate or prohibit encrypted-tunnel/VPN tools, require licences for providers, or restrict the export of encryption software; nothing here is legal advice. Third-party exits (Cloudflare WARP, Psiphon) are outside this project's control. See the GPL-3.0 for the full warranty disclaimer and limitation of liability.
+

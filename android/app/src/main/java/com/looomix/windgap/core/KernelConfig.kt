@@ -89,6 +89,10 @@ object KernelConfig {
             appendLine("  mtu: ${options.mtu}")
             appendLine("  dns-hijack:")
             appendLine("    - any:53")
+            // Some resolvers fall back to TCP the moment a UDP answer looks
+            // slow, and a TCP query that misses the hijack leaves the app with
+            // no name resolution at all.
+            appendLine("    - tcp://any:53")
             appendLine()
             appendLine("dns:")
             appendLine("  enable: true")
