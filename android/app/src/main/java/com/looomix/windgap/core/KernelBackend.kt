@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.looomix.windgap.KernelVpnService
-import wgbridge.Wgbridge
 import kotlinx.coroutines.delay
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
@@ -63,6 +62,7 @@ class KernelBackend(context: Context) : TunnelBackend {
             appSplit = store.appSplit(),
             splitApps = store.splitApps(),
         )
+        if (options.transport == KernelTransport.MASQUE_MM) NestState.clear(appContext.filesDir)
         runCatching { CoreRequest.write(appContext.filesDir, CoreRequest(account, options, host)) }
 
         val intent = Intent(appContext, KernelVpnService::class.java).apply {
@@ -111,7 +111,8 @@ class KernelBackend(context: Context) : TunnelBackend {
         // no controller to ask, and "up" means the two layers answered an ICMP
         // echo through the finished tunnel.
         if (AccountStore(appContext).transport() == KernelTransport.MASQUE_MM) {
-            return Wgbridge.masqueNestUp()
+            val nest = NestState.read(appContext.filesDir)
+            return nest.since >= attemptSince && nest.up
         }
         if (get("/version") == null) return false
         val delay = urlTest() ?: return false
@@ -160,7 +161,8 @@ class KernelBackend(context: Context) : TunnelBackend {
         // Only meaningful while the nest transport is selected: a stale message
         // from a previous attempt must not fail a later WireGuard run.
         if (AccountStore(appContext).transport() != KernelTransport.MASQUE_MM) return null
-        return Wgbridge.masqueNestError().ifBlank { null }
+        val nest = NestState.read(appContext.filesDir)
+        return if (nest.since >= attemptSince) nest.error else null
     }
 
     /** The mixed port the core was started with, read from its own config file. */

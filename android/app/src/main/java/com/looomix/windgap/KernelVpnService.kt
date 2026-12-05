@@ -18,6 +18,8 @@ import com.looomix.windgap.core.KernelConfig
 import com.looomix.windgap.core.KernelOptions
 import com.looomix.windgap.core.KernelTransport
 import com.looomix.windgap.core.MasqueAccount
+import com.looomix.windgap.core.NestSnapshot
+import com.looomix.windgap.core.NestState
 import wgbridge.Wgbridge
 import java.io.File
 
@@ -50,6 +52,7 @@ class KernelVpnService : VpnService() {
      */
     private var started = false
     private var nestStarted = false
+    @Volatile private var nestWatching = false
 
     override fun onCreate() {
         super.onCreate()
@@ -194,6 +197,8 @@ class KernelVpnService : VpnService() {
                         fd.fd.toLong(),
                     )
                     nestStarted = true
+                    NestState.clear(filesDir)
+                    watchNest()
                     runCatching {
                         File(filesDir, "core.log").appendText(
                             "config: transport=masque-mm outer=${outer.accountId.take(8)} inner=${nestInner.accountId.take(8)} dns=${options.publishDns} split=${options.appSplit.stored}\n",
@@ -279,6 +284,35 @@ class KernelVpnService : VpnService() {
     }
 
     /**
+     * The bridge lives in this process, so only this process can read its nest
+     * state. Poll it and publish the result to [NestState], which the UI process
+     * reads. A bounded poll also caps the cost of a nest that is still dialing
+     * when the UI has already given up.
+     */
+    private fun watchNest() {
+        nestWatching = true
+        Thread {
+            var lastUp = false
+            var lastErr = ""
+            repeat(260) { // ~65s at 250ms; the UI's budget is 60s
+                if (!nestWatching) return@Thread
+                val up = runCatching { Wgbridge.masqueNestUp() }.getOrDefault(false)
+                val err = runCatching { Wgbridge.masqueNestError() }.getOrDefault("")
+                if (up != lastUp || err != lastErr) {
+                    NestState.write(
+                        filesDir,
+                        NestSnapshot(up = up, error = err.takeIf { it.isNotBlank() }, since = System.currentTimeMillis()),
+                    )
+                    lastUp = up
+                    lastErr = err
+                }
+                if (up) return@Thread
+                Thread.sleep(250)
+            }
+        }.start()
+    }
+
+    /**
      * A redacted one-screen summary of what the core was actually started with.
      * Keys are cut to their first six characters: enough to tell two identities
      * apart in a bug report, useless to anyone who reads it over a shoulder.
@@ -302,10 +336,12 @@ class KernelVpnService : VpnService() {
     }
 
     private fun stopEngine(reason: String?) {
+        nestWatching = false
         runCatching { if (started) Wgbridge.stop() }
         runCatching { if (nestStarted) Wgbridge.stopMasqueNest() }
         started = false
         nestStarted = false
+        NestState.clear(filesDir)
         CoreState.write(
             this,
             CoreSnapshot(running = false, error = reason, since = System.currentTimeMillis()),
