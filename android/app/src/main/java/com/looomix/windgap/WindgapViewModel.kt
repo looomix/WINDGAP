@@ -228,7 +228,15 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.busy || _state.value.phase == Phase.UP) return
         activeEngine = _state.value.engine
         backend = if (activeEngine == Engine.KERNEL) kernel else warp
-        _state.update { it.copy(engineName = backend.engineName, transport = backend.transport) }
+        _state.update {
+            it.copy(
+                engineName = backend.engineName,
+                // The kernel backend carries any of the six transports, so its
+                // session label must follow the one actually selected — not the
+                // "WireGuard · 多端口" placeholder the backend is named after.
+                transport = if (activeEngine == Engine.KERNEL) store.transport().label else backend.transport,
+            )
+        }
         attemptJob = viewModelScope.launch { runConnect() }
     }
 
