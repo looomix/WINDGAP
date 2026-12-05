@@ -87,11 +87,13 @@ object MasqueRegistrar {
     private const val CLIENT_VERSION = "a-6.35-4471"
 
     /**
-     * [warpPublicKey] is any base64 curve25519 public key this install already
-     * owns. Reusing the active WireGuard identity keeps the device count down and
-     * means the first call cannot be mistaken for a malformed enrol.
+     * The first call has to look like a stock WireGuard enrolment, and the key in
+     * it must be *fresh*: Cloudflare answers `1001 Invalid public key` when the
+     * key is already attached to a device, which is exactly what happens if the
+     * identity this install already uses is sent again. The throwaway key is
+     * never used afterwards — the real credential is the EC pair below.
      */
-    fun register(warpPublicKey: String): MasqueAccount {
+    fun register(): MasqueAccount {
         val generated = KeyPairGenerator.getInstance("EC").apply {
             initialize(ECGenParameterSpec("secp256r1"))
         }.generateKeyPair()
@@ -99,23 +101,13 @@ object MasqueRegistrar {
         val privateDer = base64(ecPrivateKeyToSec1(generated.private.encoded))
         val publicDer = base64(generated.public.encoded)
 
-        val first = post(
-            method = "POST",
-            url = REGISTER_URL,
-            token = null,
-            body = JSONObject().apply {
-                put("key", warpPublicKey)
-                put("install_id", "")
-                put("fcm_token", "")
-                put("tos", isoTimestamp())
-                put("model", "PC")
-                put("serial_number", base64(ByteArray(8) { (it + 48).toByte() }))
-                put("os_version", "10")
-                put("key_type", "curve25519")
-                put("tunnel_type", "wireguard")
-                put("locale", "en_US")
-            },
-        )
+        // A key Cloudflare already knows comes back as 1001; one retry with a
+        // fresh one costs nothing and covers a device that was enrolled on a
+        // previous install of this app.
+        val first = runCatching { enrolPlaceholder() }
+            .getOrElse { error ->
+                if (error.message?.contains("1001") == true) enrolPlaceholder() else throw error
+            }
 
         val id = first.optString("id")
         val token = first.optString("token")
@@ -149,6 +141,28 @@ object MasqueRegistrar {
             addressV6 = addresses?.optString("v6").orEmpty(),
             accountId = id,
             token = token,
+        )
+    }
+
+    /** First enrolment: a stock WireGuard-shaped device, throwaway key and all. */
+    private fun enrolPlaceholder(): JSONObject {
+        val placeholder = com.wireguard.crypto.KeyPair().publicKey.toBase64()
+        return post(
+            method = "POST",
+            url = REGISTER_URL,
+            token = null,
+            body = JSONObject().apply {
+                put("key", placeholder)
+                put("install_id", "")
+                put("fcm_token", "")
+                put("tos", isoTimestamp())
+                put("model", "PC")
+                put("serial_number", base64(ByteArray(8) { (it + 48).toByte() }))
+                put("os_version", "10")
+                put("key_type", "curve25519")
+                put("tunnel_type", "wireguard")
+                put("locale", "en_US")
+            },
         )
     }
 

@@ -620,7 +620,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                 KernelTransport.MASQUE -> if (store.masque() == null) {
                     log("正在注册 MASQUE 设备…")
                     val masque = withContext(Dispatchers.IO) {
-                        MasqueRegistrar.register(account.publicKey)
+                        MasqueRegistrar.register()
                     }
                     store.setMasque(masque)
                     log("MASQUE 设备已就绪 ${masque.accountId.take(8)}…")
