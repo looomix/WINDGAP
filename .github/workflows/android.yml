@@ -36,10 +36,15 @@ jobs:
           set -euo pipefail
           ndk_root="$ANDROID_HOME/ndk/26.3.11579264"
           if [ ! -d "$ndk_root" ]; then
-            # No redirect: a failed install used to pass silently because the
-            # last command in the step was the successful GITHUB_ENV write, and
-            # the next step then failed with "gomobile: no NDK".
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;26.3.11579264"
+            # Two traps here, both hit in real runs:
+            #  - a redirect to /dev/null plus a trailing GITHUB_ENV write made a
+            #    failed install look successful, and the next step then died
+            #    with "gomobile: no NDK";
+            #  - yes answers the license prompts but dies with 141 (broken
+            #    pipe) once sdkmanager stops reading, which pipefail reports as
+            #    a failed step even though the NDK finished installing.
+            # So: keep the output, tolerate the pipeline, assert the directory.
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;26.3.11579264" || true
           fi
           test -d "$ndk_root"
           echo "ANDROID_NDK_HOME=$ndk_root" >> "$GITHUB_ENV"
