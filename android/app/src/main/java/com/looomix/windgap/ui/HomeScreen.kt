@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +47,7 @@ import kotlinx.coroutines.delay
 fun HomeScreen(
     state: UiState,
     onToggle: () -> Unit,
+    onTransport: (KernelTransport) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalPalette.current
@@ -121,6 +124,9 @@ fun HomeScreen(
             )
         }
 
+        // ---- transport, one line: pick here, the engine follows ------------
+        TransportPicker(state, onTransport)
+
         // ---- the three numbers the desktop puts across the top -------------
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatCard(
@@ -161,8 +167,6 @@ fun HomeScreen(
             }
         }
 
-        TransportCard(state)
-
         SectionCard("实时流量") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LegendDot(p.accent, "下载 ${Endpoints.rate(state.rxRate)}")
@@ -202,99 +206,87 @@ private fun LegendDot(color: Color, label: String) {
 }
 
 /**
- * The transport matrix. Desktop reaches Cloudflare six ways; the phone bind
- * currently ships WireGuard only. Nothing here is impossible on Android -- the
- * other five are separate Go engines (amneziawg-go, MASQUE over HTTP/3) that
- * have to be compiled into the bridge and driven by the same TUN descriptor --
- * so the rows read "开发中" rather than pretending the platform cannot do it.
+ * The six Cloudflare transports in one row. Picking one is also an engine
+ * decision -- WireGuard is the direct library tunnel, everything else needs the
+ * core -- so the note under the row says which way the next connect will go.
+ * A full matrix with per-row availability notes took a third of the screen to
+ * say what one dropdown says in a line.
  */
 @Composable
-private fun TransportCard(state: UiState) {
+private fun TransportPicker(state: UiState, onPick: (KernelTransport) -> Unit) {
     val p = LocalPalette.current
-    var open by remember { mutableStateOf(true) }
+    var open by remember { mutableStateOf(false) }
+    val current = state.kernelTransport
     val rows = listOf(
-        Transport("WireGuard", true, state.transport),
-        Transport(
-            "AWG",
-            state.engine == Engine.KERNEL,
-            if (state.engine == Engine.KERNEL && state.kernelTransport == KernelTransport.AWG) {
-                "已选中 · 内核"
-            } else {
-                "内核模式可选"
-            },
-        ),
-        Transport(
-            "GOOL",
-            state.engine == Engine.KERNEL,
-            if (state.engine == Engine.KERNEL && state.kernelTransport == KernelTransport.GOOL) {
-                "已选中 · 内核"
-            } else {
-                "内核模式可选"
-            },
-        ),
-        Transport(
-            "MASQUE",
-            state.engine == Engine.KERNEL,
-            if (state.engine == Engine.KERNEL && state.kernelTransport == KernelTransport.MASQUE) {
-                "已选中 · 内核"
-            } else {
-                "内核模式可选"
-            },
-        ),
-        Transport("MASQUE H2", false, "开发中"),
-        Transport("MASQUE in MASQUE", false, "开发中"),
+        KernelTransport.WIREGUARD to "直连 · 最省电",
+        KernelTransport.AWG to "内核 · 抗识别",
+        KernelTransport.GOOL to "内核 · 两跳套娃",
+        KernelTransport.MASQUE to "内核 · HTTP/3 证书",
+    )
+    val pending = listOf(
+        "MASQUE H2" to "开发中",
+        "MASQUE in MASQUE" to "开发中",
     )
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(CardShape)
-            .background(p.card)
-            .border(1.dp, p.line, CardShape),
-    ) {
+    Box {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable { open = !open }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .clip(CardShape)
+                .background(p.card)
+                .border(1.dp, p.line, CardShape)
+                .clickable { open = true }
+                .padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(3.dp, 12.dp).background(p.accent))
             Spacer(Modifier.width(8.dp))
-            Text("传输协议", style = MaterialTheme.typography.titleMedium, color = p.ink)
-            Spacer(Modifier.weight(1f))
-            Text(if (open) "收起" else "展开", style = MaterialTheme.typography.bodySmall, color = p.faint)
+            Column(Modifier.weight(1f)) {
+                Text("传输协议", style = MaterialTheme.typography.bodySmall, color = p.faint)
+                Spacer(Modifier.height(2.dp))
+                Text(current.label, style = MaterialTheme.typography.titleMedium, color = p.ink)
+            }
+            Text(
+                if (current == KernelTransport.WIREGUARD) "直连" else "内核",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.accent,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(if (open) "▴" else "▾", style = MaterialTheme.typography.bodyMedium, color = p.faint)
         }
-        if (open) {
-            Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
-                rows.forEach { row ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            row.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (row.available) p.ink else p.dim,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            row.note,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (row.available) p.accent else p.faint,
-                            fontSize = 11.sp,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(if (row.available) p.accent else p.line),
-                        )
-                    }
-                }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            rows.forEach { (transport, note) ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                transport.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (transport == current) p.accent else p.ink,
+                            )
+                            Text(note, style = MaterialTheme.typography.bodySmall, color = p.faint)
+                        }
+                    },
+                    trailingIcon = {
+                        if (transport == current) Text("●", color = p.accent, fontSize = 10.sp)
+                    },
+                    onClick = {
+                        open = false
+                        onPick(transport)
+                    },
+                )
+            }
+            pending.forEach { (name, note) ->
+                DropdownMenuItem(
+                    enabled = false,
+                    text = {
+                        Column {
+                            Text(name, style = MaterialTheme.typography.bodyLarge, color = p.dim)
+                            Text(note, style = MaterialTheme.typography.bodySmall, color = p.faint)
+                        }
+                    },
+                    onClick = {},
+                )
             }
         }
     }

@@ -36,7 +36,12 @@ import com.looomix.windgap.UiState
 
 /** Trace of what the tunnel did: filterable, and copyable for bug reports. */
 @Composable
-fun LogsScreen(state: UiState, onClear: () -> Unit, modifier: Modifier = Modifier) {
+fun LogsScreen(
+    state: UiState,
+    onClear: () -> Unit,
+    onKernelLog: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
     var filter by remember { mutableIntStateOf(0) }
@@ -56,6 +61,7 @@ fun LogsScreen(state: UiState, onClear: () -> Unit, modifier: Modifier = Modifie
             Chip("全部 ${state.logs.size}", filter == 0) { filter = 0 }
             Chip("信息", filter == 1) { filter = 1 }
             Chip("异常", filter == 2) { filter = 2 }
+            Chip("拉取内核日志", false) { onKernelLog() }
         }
         Spacer(Modifier.height(10.dp))
         Row(

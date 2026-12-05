@@ -99,6 +99,9 @@ class KernelVpnService : VpnService() {
                 directDomains = KernelConfig.parseDomains(store.directDomains()),
                 proxyDomains = KernelConfig.parseDomains(store.proxyDomains()),
                 transport = store.transport(),
+                customDns = KernelConfig.parseResolvers(store.customDns()),
+                publishDns = store.publishDns(),
+                dnsLeak = store.dnsLeak(),
                 masque = store.masque(),
                 inner = store.inner(),
                 appSplit = store.appSplit(),
@@ -114,8 +117,11 @@ class KernelVpnService : VpnService() {
                 // even before any routing rule runs.
                 .addRoute("0.0.0.0", 1)
                 .addRoute("128.0.0.0", 1)
-                .addDnsServer("1.1.1.1")
-                .addDnsServer("1.0.0.1")
+            if (options.publishDns) {
+                KernelConfig.resolvers(options).forEach { server ->
+                    runCatching { builder.addDnsServer(server) }
+                }
+            }
 
             if (options.ipv6) {
                 val v6 = account.addressV6.substringBefore('/')
@@ -160,6 +166,7 @@ class KernelVpnService : VpnService() {
             // tunnel misbehaves.
             runCatching { File(filesDir, "core.log").writeText("") }
 
+            writeConfigSummary(config, options)
             try {
                 Wgbridge.start(config.toByteArray())
                 started = true
@@ -184,19 +191,50 @@ class KernelVpnService : VpnService() {
      */
     private fun watchCoreLog() {
         Thread {
-            val log = runCatching {
-                Thread.sleep(1500)
-                Wgbridge.drainLogs()
-            }.getOrDefault("")
-            if (log.isBlank()) return@Thread
-            runCatching { File(filesDir, "core.log").appendText(log.trimEnd() + "\n") }
-            val tunError = log.lineSequence().firstOrNull { it.contains("Start TUN listening error") }
-            val reason = tunError?.substringAfter("error:", "")?.trim()
-            if (!reason.isNullOrBlank()) {
-                stopEngine("内核 TUN 未启动：$reason")
+            // The core answers a handshake in well under a second when it can;
+            // draining three times catches the retry and the give-up line that
+            // a single 1.5 s read missed, which is why the log looked empty.
+            var tunFailure: String? = null
+            listOf(1_200L, 3_000L, 6_000L).forEach { wait ->
+                val log = runCatching {
+                    Thread.sleep(wait)
+                    Wgbridge.drainLogs()
+                }.getOrDefault("")
+                if (log.isBlank()) return@forEach
+                runCatching { File(filesDir, "core.log").appendText(log.trimEnd() + "\n") }
+                if (tunFailure == null) {
+                    val tunError = log.lineSequence().firstOrNull { it.contains("Start TUN listening error") }
+                    tunFailure = tunError?.substringAfter("error:", "")?.trim()
+                }
+            }
+            if (!tunFailure.isNullOrBlank()) {
+                stopEngine("内核 TUN 未启动：$tunFailure")
                 stopSelf()
             }
         }.start()
+    }
+
+    /**
+     * A redacted one-screen summary of what the core was actually started with.
+     * Keys are cut to their first six characters: enough to tell two identities
+     * apart in a bug report, useless to anyone who reads it over a shoulder.
+     */
+    private fun writeConfigSummary(config: String, options: KernelOptions) {
+        runCatching {
+            val safe = config.lineSequence().joinToString("\n") { line ->
+                when {
+                    line.trimStart().startsWith("private-key:") -> line.substringBefore(": ") + ": ***"
+                    line.trimStart().startsWith("public-key:") -> line.substringBefore(": ") + ": ***"
+                    else -> line
+                }
+            }
+            File(filesDir, "last-config.yaml").writeText(safe)
+            val outbounds = Regex("^  - name: ", RegexOption.MULTILINE).findAll(config).count()
+            File(filesDir, "core.log").appendText(
+                "config: transport=${options.transport.stored} outbounds=$outbounds " +
+                    "dns=${options.publishDns}/${options.dnsLeak} split=${options.appSplit.stored}\n",
+            )
+        }
     }
 
     private fun stopEngine(reason: String?) {

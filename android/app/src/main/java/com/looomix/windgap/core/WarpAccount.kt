@@ -193,6 +193,27 @@ class AccountStore(context: Context) {
         else prefs.edit().putString(KEY_INNER, value.toJson().toString()).apply()
     }
 
+    /** Resolvers the user typed; empty means Cloudflare's pair. */
+    fun customDns(): String = prefs.getString(KEY_CUSTOM_DNS, null).orEmpty()
+
+    fun setCustomDns(value: String) {
+        prefs.edit().putString(KEY_CUSTOM_DNS, value).apply()
+    }
+
+    /** Whether a resolver is pushed to apps through the VPN interface. */
+    fun publishDns(): Boolean = prefs.getBoolean(KEY_PUBLISH_DNS, true)
+
+    fun setPublishDns(value: Boolean) {
+        prefs.edit().putBoolean(KEY_PUBLISH_DNS, value).apply()
+    }
+
+    /** Whether :53 is intercepted inside the tunnel. */
+    fun dnsLeak(): Boolean = prefs.getBoolean(KEY_DNS_LEAK, true)
+
+    fun setDnsLeak(value: Boolean) {
+        prefs.edit().putBoolean(KEY_DNS_LEAK, value).apply()
+    }
+
     /** Per-app routing preset, enforced by VpnService before the core sees a packet. */
     fun appSplit(): AppSplit = AppSplit.of(prefs.getString(KEY_APP_SPLIT, null))
 
@@ -288,6 +309,9 @@ class AccountStore(context: Context) {
         const val KEY_DIRECT_DOMAINS = "direct_domains"
         const val KEY_TRANSPORT = "transport"
         const val KEY_MASQUE = "masque_device"
+        const val KEY_CUSTOM_DNS = "custom_dns"
+        const val KEY_PUBLISH_DNS = "publish_dns"
+        const val KEY_DNS_LEAK = "dns_leak"
         const val KEY_INNER = "inner_device"
         const val KEY_APP_SPLIT = "app_split"
         const val KEY_SPLIT_APPS = "split_apps"

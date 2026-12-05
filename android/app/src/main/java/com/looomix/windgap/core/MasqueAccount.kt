@@ -191,27 +191,35 @@ object MasqueRegistrar {
      * OCTET STRING that holds SEC1.
      */
     internal fun ecPrivateKeyToSec1(pkcs8: ByteArray): ByteArray {
+        // PKCS#8 ::= SEQUENCE { INTEGER version, SEQUENCE algorithm,
+        //                       OCTET STRING privateKey [, ...] }
+        // Every field has to be stepped over *with its content*; skipping only
+        // the length bytes lands on the algorithm's first OID and fails with
+        // "PKCS#8 缺少算法标识" on every real device.
         var i = 0
-        require(pkcs8[i].toInt() and 0xFF == 0x30) { "PKCS#8 不是 SEQUENCE" }
+        require(pkcs8.size > 32 && pkcs8[0].toInt() and 0xFF == 0x30) { "PKCS#8 不是 SEQUENCE" }
         i++
         i += derLength(pkcs8, i).second
         // version
-        if (pkcs8[i].toInt() and 0xFF == 0x02) {
-            i++
-            i += derLength(pkcs8, i).second
-        }
+        require(pkcs8[i].toInt() and 0xFF == 0x02) { "PKCS#8 缺少版本号" }
+        i = skipField(pkcs8, i)
         // algorithm identifier
         require(pkcs8[i].toInt() and 0xFF == 0x30) { "PKCS#8 缺少算法标识" }
-        i++
-        i += derLength(pkcs8, i).second
+        i = skipField(pkcs8, i)
+        // the EC private key itself
         require(pkcs8[i].toInt() and 0xFF == 0x04) { "PKCS#8 缺少私钥 OCTET STRING" }
-        i++
-        val (len, sizeBytes) = derLength(pkcs8, i)
-        i += sizeBytes
-        return pkcs8.copyOfRange(i, i + len)
+        val (len, sizeBytes) = derLength(pkcs8, i + 1)
+        val from = i + 1 + sizeBytes
+        return pkcs8.copyOfRange(from, from + len)
     }
 
-    /** Returns (length, bytesUsedByTheLengthField). */
+    /** Index just past the field that starts at [at]. */
+    private fun skipField(buf: ByteArray, at: Int): Int {
+        val (len, sizeBytes) = derLength(buf, at + 1)
+        return at + 1 + sizeBytes + len
+    }
+
+    /** Returns (length, bytesUsedByTheLengthField), length starts at [at]. */
     private fun derLength(buf: ByteArray, at: Int): Pair<Int, Int> {
         val first = buf[at].toInt() and 0xFF
         if (first < 0x80) return first to 1

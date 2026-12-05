@@ -79,6 +79,12 @@ data class KernelOptions(
     /** Ports the core may try, one outbound each. */
     val ports: List<Int> = Endpoints.ports,
     val mtu: Int = 1500,
+    /** Resolvers the core forwards to; empty means Cloudflare's pair. */
+    val customDns: List<String> = emptyList(),
+    /** Hand resolvers to the phone through the VPN interface at all. */
+    val publishDns: Boolean = true,
+    /** Intercept every :53 packet, including apps that hardcode a resolver. */
+    val dnsLeak: Boolean = true,
     val transport: KernelTransport = KernelTransport.WIREGUARD,
     /** Present once a MASQUE device is enrolled; required by [KernelTransport.MASQUE]. */
     val masque: MasqueAccount? = null,
@@ -107,6 +113,9 @@ data class KernelOptions(
  */
 object KernelConfig {
 
+    /** Cloudflare's resolvers, the ones WARP itself hands out. */
+    val DEFAULT_DNS = listOf("1.1.1.1", "1.0.0.1")
+
     /** Default mixed port; the settings page may move it. */
     const val SOCKS_PORT = 7890
     const val CONTROLLER_PORT = 9090
@@ -123,6 +132,7 @@ object KernelConfig {
         require(options.proxyPort in 1..65535) { "port out of range: ${options.proxyPort}" }
 
         val ports = options.ports.filter { it in 1..65535 }.distinct().ifEmpty { listOf(2408) }
+        val resolvers = options.customDns.filter { it.isNotBlank() }.ifEmpty { DEFAULT_DNS }
         val v4 = account.addressV4.substringBefore('/').ifBlank { "172.16.0.2" }
         val v6 = account.addressV6.substringBefore('/').ifBlank { null }
 
@@ -145,12 +155,14 @@ object KernelConfig {
             appendLine("  auto-route: false")
             appendLine("  auto-detect-interface: false")
             appendLine("  mtu: ${options.mtu}")
-            appendLine("  dns-hijack:")
-            appendLine("    - any:53")
-            // Some resolvers fall back to TCP the moment a UDP answer looks
-            // slow, and a TCP query that misses the hijack leaves the app with
-            // no name resolution at all.
-            appendLine("    - tcp://any:53")
+            if (options.dnsLeak) {
+                appendLine("  dns-hijack:")
+                appendLine("    - any:53")
+                // Some resolvers fall back to TCP the moment a UDP answer looks
+                // slow, and a TCP query that misses the hijack leaves the app
+                // with no name resolution at all.
+                appendLine("    - tcp://any:53")
+            }
             appendLine()
             appendLine("dns:")
             appendLine("  enable: true")
@@ -164,8 +176,7 @@ object KernelConfig {
             appendLine("    - 1.1.1.1")
             appendLine("    - 1.0.0.1")
             appendLine("  nameserver:")
-            appendLine("    - 1.1.1.1")
-            appendLine("    - 1.0.0.1")
+            resolvers(options).forEach { appendLine("    - $it") }
             appendLine()
             appendLine("proxies:")
             // What the group balances over: one entry per usable outbound.
@@ -395,10 +406,33 @@ object KernelConfig {
         }
     }
 
+    /**
+     * Resolvers actually written into the config. Cloudflare's pair is the
+     * default because it is anycast and reachable from inside the tunnel even
+     * when the local carrier resolver is poisoned; a custom list replaces it.
+     */
+    fun resolvers(options: KernelOptions): List<String> =
+        options.customDns.ifEmpty { listOf("1.1.1.1", "1.0.0.1") }
+
     /** Splits a user-typed list ("a.com, b.com  c.com") into clean suffixes. */
     fun parseDomains(raw: String): List<String> = raw
         .split(',', '\n', ' ')
         .map { it.trim().trimStart('.').lowercase() }
         .filter { it.isNotEmpty() && it.length <= 253 && !it.contains('/') }
         .distinct()
+
+    /**
+     * Same shape as [parseDomains] but for addresses: IPv4 or IPv6 literals only.
+     * A typo here would otherwise reach the core as a name it tries to resolve
+     * with the resolver list that contains it.
+     */
+    fun parseResolvers(raw: String): List<String> = raw
+        .split(',', '\n', ' ')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it.count { c -> c == ':' } <= 1 && it.count { c -> c == '.' } <= 3 }
+        .filter { candidate ->
+            candidate.isNotEmpty() && candidate.all { it.isDigit() || it == '.' || it == ':' || it in 'a'..'f' || it in 'A'..'F' }
+        }
+        .distinct()
+        .take(4)
 }

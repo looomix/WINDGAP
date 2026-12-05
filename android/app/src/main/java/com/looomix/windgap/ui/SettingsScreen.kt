@@ -64,6 +64,10 @@ fun SettingsScreen(
     onDirectDomains: (String) -> Unit,
     onProxyDomains: (String) -> Unit,
     onKernelTransport: (KernelTransport) -> Unit,
+    onKernelLog: () -> Unit = {},
+    onCustomDns: (String) -> Unit = {},
+    onPublishDns: (Boolean) -> Unit = {},
+    onDnsLeak: (Boolean) -> Unit = {},
     onAppSplit: (AppSplit) -> Unit,
     onSplitApps: (Set<String>) -> Unit,
     onAutoBoot: (Boolean) -> Unit,
@@ -84,6 +88,8 @@ fun SettingsScreen(
     var proxyOpen by remember { mutableStateOf(false) }
     var proxyText by remember { mutableStateOf("") }
     var appsOpen by remember { mutableStateOf(false) }
+    var dnsOpen by remember { mutableStateOf(false) }
+    var dnsText by remember { mutableStateOf("") }
 
     val kernel = state.engine == Engine.KERNEL
 
@@ -101,31 +107,6 @@ fun SettingsScreen(
                 value = state.engine.label,
                 hint = "在「模式」页切换；内核模式才有下面的端口与分流",
             )
-            Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
-            Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-                Text("传输协议", style = MaterialTheme.typography.bodyMedium, color = p.ink)
-                Spacer(Modifier.height(6.dp))
-                Segmented(
-                    options = KernelTransport.entries.map { it.stored to it.label },
-                    selected = state.kernelTransport.stored,
-                    onSelect = { onKernelTransport(KernelTransport.of(it)) },
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    when (state.kernelTransport) {
-                        KernelTransport.AWG ->
-                            "AmneziaWG：同样的 WARP 握手，前面加随机垃圾包，专门对付识别 WireGuard 的网络。"
-                        KernelTransport.GOOL ->
-                            "GOOL：两跳 WARP 套娃，内层握手从外层出口发出；首次连接会自动注册第二个设备。"
-                        KernelTransport.MASQUE ->
-                            "MASQUE：用 ECDSA 证书走 HTTP/3，跟 WireGuard 完全不同的识别特征；首次连接会自动注册 MASQUE 设备。"
-                        KernelTransport.WIREGUARD ->
-                            "WireGuard：最省电，能直连时优先用它。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = p.faint,
-                )
-            }
             Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
             ValueRow(
                 label = "本地代理端口",
@@ -160,6 +141,36 @@ fun SettingsScreen(
                     color = p.faint,
                 )
             }
+        }
+
+        // ---- DNS and egress -------------------------------------------------
+        SectionCard("DNS 与出口") {
+            ValueRow(
+                label = "自定义 DNS",
+                value = state.customDns.ifBlank { "1.1.1.1, 1.0.0.1" },
+                hint = "逗号分隔，只在「下发 DNS」开启时交给应用",
+                onClick = {
+                    dnsText = state.customDns
+                    dnsOpen = true
+                },
+            )
+            SwitchRow(
+                label = "下发 DNS",
+                hint = "关掉后隧道不再向应用推送解析器，改用系统 DNS",
+                checked = state.publishDns,
+                onChange = onPublishDns,
+            )
+            SwitchRow(
+                label = "防止 DNS 泄露",
+                hint = "拦截隧道内所有 :53（含 TCP），应用写死的解析器也走隧道",
+                checked = state.dnsLeak,
+                onChange = onDnsLeak,
+            )
+            Text(
+                "出口由 WARP 的 anycast 决定，本版不支持指定国家；这里只有解析器与泄露控制。",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.faint,
+            )
         }
 
         // ---- routing -------------------------------------------------------
@@ -435,6 +446,19 @@ fun SettingsScreen(
         )
     }
 
+    if (dnsOpen) {
+        TextDialog(
+            title = "自定义 DNS",
+            initial = dnsText,
+            hint = "例：223.5.5.5, 1.1.1.1",
+            onDismiss = { dnsOpen = false },
+            onConfirm = { value ->
+                dnsOpen = false
+                onCustomDns(value)
+            },
+        )
+    }
+
     if (portOpen) {
         AlertDialog(
             onDismissRequest = { portOpen = false },
@@ -665,3 +689,38 @@ private fun DomainDialog(
 
 private fun countOf(raw: String): Int =
     raw.split(',', '\n', ' ').count { it.isNotBlank() }
+
+/** Single-line text prompt used by the DNS row. */
+@Composable
+private fun TextDialog(
+    title: String,
+    initial: String,
+    hint: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val p = LocalPalette.current
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = p.dim)
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = p.accent,
+                        unfocusedBorderColor = p.line,
+                    ),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(text.trim()) }) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}

@@ -73,17 +73,17 @@ class ScreenSmokeTest {
 
     @Test
     fun homeConnectedLight() = compose("home-light", dark = false) {
-        HomeScreen(state = up, onToggle = {})
+        HomeScreen(state = up, onToggle = {}, onTransport = {})
     }
 
     @Test
     fun homeConnectedDark() = compose("home-dark", dark = true) {
-        HomeScreen(state = up, onToggle = {})
+        HomeScreen(state = up, onToggle = {}, onTransport = {})
     }
 
     @Test
     fun homeIdle() = compose("home-idle", dark = false) {
-        HomeScreen(state = down, onToggle = {})
+        HomeScreen(state = down, onToggle = {}, onTransport = {})
     }
 
     @Test

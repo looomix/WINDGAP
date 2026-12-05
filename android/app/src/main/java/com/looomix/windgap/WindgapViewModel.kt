@@ -112,6 +112,10 @@ data class UiState(
     /** Per-app routing preset plus the packages it names. */
     val appSplit: AppSplit = AppSplit.OFF,
     val splitApps: Set<String> = emptySet(),
+    /** Custom resolvers, comma separated as typed; empty means Cloudflare's pair. */
+    val customDns: String = "",
+    val publishDns: Boolean = true,
+    val dnsLeak: Boolean = true,
     val autoBoot: Boolean = false,
     val autoConnect: Boolean = false,
     val favorites: Set<String> = emptySet(),
@@ -206,6 +210,9 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                 kernelTransport = store.transport(),
                 appSplit = store.appSplit(),
                 splitApps = store.splitApps(),
+                customDns = store.customDns(),
+                publishDns = store.publishDns(),
+                dnsLeak = store.dnsLeak(),
                 autoBoot = store.autoBoot(),
                 autoConnect = store.autoConnect(),
                 favorites = store.favorites(),
@@ -333,6 +340,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
+        runCatching { withContext(Dispatchers.IO) { backend.down() } }
         val message = backend.failureReason()
             ?: if (activeEngine == Engine.KERNEL) {
                 "内核已启动，但没有一条线路完成握手：当前网络可能封了 WARP 的 UDP 端口"
@@ -341,6 +349,44 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
             }
         _state.update { it.copy(phase = Phase.ERROR, busy = false, progress = null, error = message) }
         log(message, warn = true)
+        pullKernelLog(quiet = true)
+    }
+
+    /**
+     * Copies the core's own trace into the app log. The core is a black box from
+     * Java's side: without this the app can only say "no handshake", which is
+     * what "日志显示内容太少" was about.
+     */
+    fun pullKernelLog(quiet: Boolean = false) {
+        viewModelScope.launch {
+            val tail = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = java.io.File(getApplication<Application>().filesDir, "core.log")
+                    if (!file.exists()) return@runCatching ""
+                    val lines = file.readLines()
+                    lines.takeLast(60).joinToString("\n")
+                }.getOrDefault("")
+            }
+            if (tail.isBlank()) {
+                if (!quiet) log("内核还没有写日志：可能尚未启动到会写日志的阶段")
+                return@launch
+            }
+            if (!quiet) log("—— 内核日志 ——")
+            tail.lineSequence().filter { it.isNotBlank() }.forEach { line ->
+                val warn = listOf("error", "failed", "timeout", "refused", "denied").any {
+                    line.contains(it, ignoreCase = true)
+                }
+                _state.update { st ->
+                    st.copy(
+                        logs = (st.logs + LogLine(
+                            at = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()),
+                            text = "core: ${line.take(300)}",
+                            warn = warn,
+                        )).takeLast(300),
+                    )
+                }
+            }
+        }
     }
 
     /**
@@ -389,7 +435,9 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun setEngine(value: Engine) {
         if (value == _state.value.engine) return
-        if (_state.value.phase != Phase.DOWN) {
+        // ERROR is a stopped state: the last attempt already tore its interface
+        // down, so refusing here was exactly the "must restart the app" trap.
+        if (_state.value.phase !in setOf(Phase.DOWN, Phase.ERROR)) {
             log("切换引擎前先断开当前隧道", warn = true)
             return
         }
@@ -428,8 +476,32 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setKernelTransport(value: KernelTransport) {
         store.setTransport(value)
-        _state.update { it.copy(kernelTransport = value) }
-        log("内核传输协议改为「${value.label}」，下次连接生效")
+        // The transport decides the engine: WireGuard is the direct library
+        // tunnel, everything else needs the core. Asking the user to also flip
+        // the engine by hand was a second chance to get it wrong.
+        val engine = if (value == KernelTransport.WIREGUARD) Engine.WARP else Engine.KERNEL
+        if (engine != store.engine() && _state.value.phase in setOf(Phase.DOWN, Phase.ERROR)) {
+            store.setEngine(engine)
+        }
+        _state.update { it.copy(kernelTransport = value, engine = store.engine()) }
+        log("传输协议改为「${value.label}」${if (engine == Engine.KERNEL) "，走内核" else "，走直连"}，下次连接生效")
+    }
+
+    fun setCustomDns(value: String) {
+        store.setCustomDns(value)
+        _state.update { it.copy(customDns = value) }
+    }
+
+    fun setPublishDns(value: Boolean) {
+        store.setPublishDns(value)
+        _state.update { it.copy(publishDns = value) }
+        log(if (value) "已向应用下发 DNS" else "不再向应用下发 DNS，由系统解析器接管")
+    }
+
+    fun setDnsLeak(value: Boolean) {
+        store.setDnsLeak(value)
+        _state.update { it.copy(dnsLeak = value) }
+        log(if (value) "已拦截隧道内所有 :53 查询" else "已关闭 DNS 拦截，应用可自行选择解析器")
     }
 
     fun setAppSplit(value: AppSplit) {

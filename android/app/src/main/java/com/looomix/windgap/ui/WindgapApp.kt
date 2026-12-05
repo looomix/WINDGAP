@@ -152,7 +152,11 @@ fun WindgapApp(state: UiState, vm: WindgapViewModel) {
 
         Box(Modifier.fillMaxSize()) {
             when (tab) {
-                0 -> HomeScreen(state = state, onToggle = toggle)
+                0 -> HomeScreen(
+                    state = state,
+                    onToggle = toggle,
+                    onTransport = vm::setKernelTransport,
+                )
                 1 -> ModeScreen(
                     state = state,
                     onPick = vm::setEndpoint,
@@ -176,12 +180,20 @@ fun WindgapApp(state: UiState, vm: WindgapViewModel) {
                     onDirectDomains = vm::setDirectDomains,
                     onProxyDomains = vm::setProxyDomains,
                     onKernelTransport = vm::setKernelTransport,
+                    onKernelLog = { vm.pullKernelLog() },
+                    onCustomDns = vm::setCustomDns,
+                    onPublishDns = vm::setPublishDns,
+                    onDnsLeak = vm::setDnsLeak,
                     onAppSplit = vm::setAppSplit,
                     onSplitApps = vm::setSplitApps,
                     onAutoBoot = vm::setAutoBoot,
                     onAutoConnect = vm::setAutoConnect,
                 )
-                3 -> LogsScreen(state = state, onClear = vm::clearLogs)
+                3 -> LogsScreen(
+                    state = state,
+                    onClear = vm::clearLogs,
+                    onKernelLog = { vm.pullKernelLog() },
+                )
                 else -> AboutScreen(
                     state = state,
                     onDiagnostics = {
