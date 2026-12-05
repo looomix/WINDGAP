@@ -16,6 +16,8 @@ import java.util.Properties
 data class NestSnapshot(
     val up: Boolean = false,
     val error: String? = null,
+    val exitIp: String? = null,
+    val exitCountry: String? = null,
     val since: Long = 0,
 )
 
@@ -30,6 +32,8 @@ object NestState {
         NestSnapshot(
             up = props.getProperty("up") == "true",
             error = props.getProperty("error")?.takeIf { it.isNotBlank() },
+            exitIp = props.getProperty("exit_ip")?.takeIf { it.isNotBlank() },
+            exitCountry = props.getProperty("country")?.takeIf { it.isNotBlank() },
             since = props.getProperty("since")?.toLongOrNull() ?: 0,
         )
     }.getOrDefault(NestSnapshot())
@@ -39,6 +43,8 @@ object NestState {
             val props = Properties().apply {
                 setProperty("up", snapshot.up.toString())
                 setProperty("error", snapshot.error.orEmpty())
+                setProperty("exit_ip", snapshot.exitIp.orEmpty())
+                setProperty("country", snapshot.exitCountry.orEmpty())
                 setProperty("since", snapshot.since.toString())
             }
             val target = File(dir, FILE)

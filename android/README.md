@@ -60,6 +60,19 @@ WARP 直连引擎只走一条闭环：轻、省电、默认。内核模式把 mi
 出口 IP 在两张引擎下都是真实值：内核模式经内核的混合端口（`127.0.0.1:7890` 或自定义）发起
 `cdn-cgi/trace`，直连模式因为应用本身在隧道内，直接请求即可。
 
+### 1.6.4：六种传输都回传出口 IP，内核 DNS 与探测源对齐桌面
+
+内核传输（AWG/GOOL/MASQUE/MASQUE H2）在部分运营商网络下取出口地址会
+误报「取不到」：核心 DNS 直连被阻断时，按域名解析探测目标会超时。配置补上
+`respect-rules` 与 `proxy-server-nameserver`，代理边缘直连解析、其余名称走
+隧道规则；探测源先打 Cloudflare 解析器 IP 字面量（不经过 DNS），再回退域名
+trace 与明文 HTTP 的 ipify，并把真正的失败原因写进连接日志。
+
+套娃（MASQUE in MASQUE）此前刻意隐藏出口。现在内层隧道起来后，桥通过内层
+发一条 DNS whoami 查询（`whoami.cloudflare.net` TXT），从应答里取回第二跳
+的 `remote_ip` 与 `country_code`，经状态文件回传 UI；内层收包由单一后台读取
+者统一分发，回声、出口探针与 TUN 转发不再争抢同一个 QUIC 数据报。
+
 ### 1.6.3：出口探测多源兜底，内核握手等待按墙上时间放宽
 
 内核隧道的数据面已经由就绪探针证明可用，但取出口地址只打 Cloudflare trace

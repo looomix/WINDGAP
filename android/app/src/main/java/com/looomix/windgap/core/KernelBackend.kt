@@ -26,6 +26,10 @@ class KernelBackend(context: Context) : TunnelBackend {
     @Volatile
     private var lastLatency: Long? = null
 
+    /** Why the most recent exit probe failed, surfaced in the connect log. */
+    @Volatile
+    private var lastExitError: String? = null
+
     /**
      * When the current attempt began. [CoreState] is a file shared with the
      * `:core` process and survives reboots of that process, so an error left by
@@ -138,27 +142,36 @@ class KernelBackend(context: Context) : TunnelBackend {
      * probes the same kind of multi-source list through the mixed port.
      */
     override fun exitInfo(): ExitInfo? = runCatching {
-        // The nest has no mixed port to route a trace request through, so a
-        // direct request would only report the carrier address.
-        if (AccountStore(appContext).transport() == KernelTransport.MASQUE_MM) return null
+        // The nest transport carries its own exit probe inside the bridge; the
+        // service polls it into [NestState], so read that back instead of
+        // pretending a mixed-port request would be honest here.
+        if (AccountStore(appContext).transport() == KernelTransport.MASQUE_MM) {
+            val nest = NestState.read(appContext.filesDir)
+            val ip = nest.exitIp
+            if (ip != null) return ExitInfo(ip, nest.exitCountry)
+            lastExitError = "套娃出口探测尚未返回"
+            return null
+        }
         val port = coreProxyPort()
         val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
-        probeTrace(proxy) ?: probeIpify(proxy)
+        lastExitError = null
+        // Source order matters. The first two hit Cloudflare's resolver by IP
+        // literal, so they need no core DNS lookup at all: on a carrier that
+        // blocks 1.1.1.1 the hostname sources below time out while the literal
+        // sources still answer. The plain-HTTP ipify source avoids an extra TLS
+        // handshake against a warming outbound.
+        probeTrace(proxy, "https://1.1.1.1/cdn-cgi/trace")
+            ?: probeTrace(proxy, "https://www.cloudflare.com/cdn-cgi/trace")
+            ?: probeIpify(proxy, "https://api.ipify.org")
+            ?: probeIpify(proxy, "http://api.ipify.org")
     }.getOrNull()
 
+    /** Reason the last exit probe could not produce an address, if any. */
+    fun lastExitError(): String? = lastExitError
+
     /** Cloudflare trace: carries both the exit IP and its country/colo code. */
-    private fun probeTrace(proxy: Proxy): ExitInfo? {
-        val conn = (URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy)
-                as HttpURLConnection).apply {
-            connectTimeout = 5_000
-            readTimeout = 5_000
-        }
-        val body = try {
-            if (conn.responseCode != 200) return null
-            conn.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
-        }
+    private fun probeTrace(proxy: Proxy, url: String): ExitInfo? {
+        val body = fetchBody(proxy, url) ?: return null
         val map = body.lineSequence()
             .mapNotNull { line ->
                 val i = line.indexOf('=')
@@ -171,20 +184,35 @@ class KernelBackend(context: Context) : TunnelBackend {
     }
 
     /** Non-Cloudflare echo: answers with the bare address; no country code. */
-    private fun probeIpify(proxy: Proxy): ExitInfo? {
-        val conn = (URL("https://api.ipify.org").openConnection(proxy)
-                as HttpURLConnection).apply {
+    private fun probeIpify(proxy: Proxy, url: String): ExitInfo? {
+        val body = fetchBody(proxy, url) ?: return null
+        val ip = body.trim()
+        if (!isIpLiteral(ip)) return null
+        return ExitInfo(ip, null)
+    }
+
+    /**
+     * One request through the core's mixed port. Records the real failure
+     * reason on [lastExitError] instead of dropping it silently, so the next
+     * connect log distinguishes a blocked resolver from a stalled outbound.
+     */
+    private fun fetchBody(proxy: Proxy, url: String): String? {
+        val conn = (URL(url).openConnection(proxy) as HttpURLConnection).apply {
             connectTimeout = 5_000
             readTimeout = 5_000
         }
-        val body = try {
-            if (conn.responseCode != 200) return null
-            conn.inputStream.bufferedReader().use { it.readText().trim() }
+        return try {
+            if (conn.responseCode !in 200..299) {
+                lastExitError = "HTTP ${conn.responseCode}"
+                return null
+            }
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } catch (t: Throwable) {
+            lastExitError = t.message ?: t.javaClass.simpleName
+            null
         } finally {
             conn.disconnect()
         }
-        if (!isIpLiteral(body)) return null
-        return ExitInfo(body, null)
     }
 
     private fun isIpLiteral(value: String): Boolean {

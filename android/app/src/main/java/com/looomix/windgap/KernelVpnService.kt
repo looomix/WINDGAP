@@ -294,17 +294,33 @@ class KernelVpnService : VpnService() {
         Thread {
             var lastUp = false
             var lastErr = ""
+            var lastIp = ""
+            var lastLoc = ""
             repeat(260) { // ~65s at 250ms; the UI's budget is 60s
                 if (!nestWatching) return@Thread
                 val up = runCatching { Wgbridge.masqueNestUp() }.getOrDefault(false)
                 val err = runCatching { Wgbridge.masqueNestError() }.getOrDefault("")
-                if (up != lastUp || err != lastErr) {
+                var ip: String? = null
+                var loc: String? = null
+                if (up) {
+                    ip = runCatching { Wgbridge.masqueNestExitIP() }.getOrDefault("").takeIf { it.isNotBlank() }
+                    loc = runCatching { Wgbridge.masqueNestExitCountry() }.getOrDefault("").takeIf { it.isNotBlank() }
+                }
+                if (up != lastUp || err != lastErr || ip != lastIp || loc != lastLoc) {
                     NestState.write(
                         filesDir,
-                        NestSnapshot(up = up, error = err.takeIf { it.isNotBlank() }, since = System.currentTimeMillis()),
+                        NestSnapshot(
+                            up = up,
+                            error = err.takeIf { it.isNotBlank() },
+                            exitIp = ip,
+                            exitCountry = loc,
+                            since = System.currentTimeMillis(),
+                        ),
                     )
                     lastUp = up
                     lastErr = err
+                    lastIp = ip.orEmpty()
+                    lastLoc = loc.orEmpty()
                 }
                 if (up) return@Thread
                 Thread.sleep(250)

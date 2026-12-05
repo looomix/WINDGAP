@@ -217,6 +217,14 @@ object KernelConfig {
             appendLine("  default-nameserver:")
             appendLine("    - 1.1.1.1")
             appendLine("    - 1.0.0.1")
+            // Resolve the proxy edge itself directly; everything else follows
+            // the routing rules, so a proxied name is looked up through the
+            // tunnel instead of over a carrier link that often blocks 1.1.1.1.
+            // Mirrors the desktop session config.
+            appendLine("  respect-rules: true")
+            appendLine("  proxy-server-nameserver:")
+            appendLine("    - 1.1.1.1")
+            appendLine("    - 1.0.0.1")
             appendLine("  nameserver:")
             resolvers(options).forEach { appendLine("    - $it") }
             appendLine()

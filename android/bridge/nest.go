@@ -31,6 +31,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +40,7 @@ import (
 	"github.com/metacubex/mihomo/transport/masque"
 	"github.com/metacubex/quic-go"
 	"github.com/metacubex/tls"
+	"github.com/miekg/dns"
 )
 
 const (
@@ -120,11 +122,21 @@ func quicConf() *quic.Config {
 type Tunnel struct {
 	Outer   *connectip.Conn
 	Inner   *connectip.Conn
+	localV4 netip.Addr
 	cancel  context.CancelFunc
 	closers []io.Closer
+
+	// One background reader owns the inner tunnel's datagrams; echo, the exit
+	// probe and the TUN pump all draw from innerCh in sequence, so no two
+	// receivers compete for a single QUIC datagram.
+	innerCh   chan []byte
+	innerStop context.CancelFunc
 }
 
 func (t *Tunnel) Close() {
+	if t.innerStop != nil {
+		t.innerStop()
+	}
 	if t.cancel != nil {
 		t.cancel()
 	}
@@ -184,6 +196,10 @@ func DialNest(ctx context.Context, cfg NestConfig) (*Tunnel, error) {
 		_ = pc.Close()
 		return nil, fmt.Errorf("outer address: %w", err)
 	}
+	innerLocal, err := netip.ParseAddr(firstNonEmpty(cfg.InnerAddressV4, "172.16.0.2"))
+	if err != nil {
+		innerLocal = netip.MustParseAddr("172.16.0.2")
+	}
 
 	// The inner layer dials through the outer tunnel. It gets its own budget
 	// (the outer handshake must not starve it) and one retry: the outer tunnel
@@ -209,11 +225,16 @@ func DialNest(ctx context.Context, cfg NestConfig) (*Tunnel, error) {
 	}
 
 	t := &Tunnel{
-		Outer: outerConn,
-		Inner: innerConn,
+		Outer:   outerConn,
+		Inner:   innerConn,
+		localV4: innerLocal,
 		closers: append(innerClosers,
 			outerTr, quicCloser{outerQuic}, outerConn, pc),
 	}
+	readerCtx, readerCancel := context.WithCancel(context.Background())
+	t.innerStop = readerCancel
+	t.innerCh = make(chan []byte, 32)
+	go t.innerReader(readerCtx)
 	return t, nil
 }
 
@@ -463,7 +484,26 @@ var (
 	nestErr    string
 	nestTunnel *Tunnel
 	nestCancel context.CancelFunc
+
+	nestExitMu  sync.Mutex
+	nestExitIP  string
+	nestExitLoc string
 )
+
+// MasqueNestExitIP reports the second-hop egress address the bridge probed
+// through the inner tunnel; empty until the probe answers.
+func MasqueNestExitIP() string {
+	nestExitMu.Lock()
+	defer nestExitMu.Unlock()
+	return nestExitIP
+}
+
+// MasqueNestExitCountry reports the country code the whoami record returned.
+func MasqueNestExitCountry() string {
+	nestExitMu.Lock()
+	defer nestExitMu.Unlock()
+	return nestExitLoc
+}
 
 // StartMasqueNest brings the two layers up in the background and pumps the
 // inner tunnel to the VpnService descriptor. tunFd = -1 keeps the packets in
@@ -478,6 +518,9 @@ func StartMasqueNest(cfg NestConfig, tunFd int) error {
 		return errors.New("masque nest already running")
 	}
 	nestState, nestErr = nestDialing, ""
+	nestExitMu.Lock()
+	nestExitIP, nestExitLoc = "", ""
+	nestExitMu.Unlock()
 	drop := nestTunnel
 	nestTunnel = nil
 	cancelPrev := nestCancel
@@ -521,6 +564,21 @@ func StartMasqueNest(cfg NestConfig, tunFd int) error {
 			return
 		}
 
+		// Best-effort egress readout through the inner tunnel. A probe failure
+		// must not doom a tunnel that already proved it forwards traffic.
+		exitCtx, exitCancel := context.WithTimeout(ctx, 10*time.Second)
+		exitIP, exitLoc, exitErr := tun.ProbeExit(exitCtx)
+		exitCancel()
+		nestExitMu.Lock()
+		if exitErr != nil {
+			nestExitIP, nestExitLoc = "", ""
+			logf("nest: exit probe: %v", exitErr)
+		} else {
+			nestExitIP, nestExitLoc = exitIP, exitLoc
+			logf("nest: exit %s · %s", exitIP, exitLoc)
+		}
+		nestExitMu.Unlock()
+
 		nestMu.Lock()
 		nestState = nestUp
 		nestMu.Unlock()
@@ -544,6 +602,9 @@ func StopMasqueNest() {
 	t, cancel := nestTunnel, nestCancel
 	nestTunnel, nestCancel, nestState = nil, nil, nestIdle
 	nestMu.Unlock()
+	nestExitMu.Lock()
+	nestExitIP, nestExitLoc = "", ""
+	nestExitMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
@@ -591,18 +652,37 @@ func (t *Tunnel) pump(ctx context.Context, tunFd int) error {
 		}
 	}()
 	for ctx.Err() == nil {
-		pkt, err := t.Inner.ReadPacket()
-		if err != nil {
-			return err
-		}
-		if len(pkt) == 0 {
-			continue
-		}
-		if _, err := tun.Write(pkt); err != nil {
-			return err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case pkt := <-t.innerCh:
+			if len(pkt) == 0 {
+				continue
+			}
+			if _, err := tun.Write(pkt); err != nil {
+				return err
+			}
 		}
 	}
 	return ctx.Err()
+}
+
+// innerReader owns the single receive side of the inner tunnel. Packets are
+// copied before being handed over, because the connect-ip buffer is reused
+// on the next read.
+func (t *Tunnel) innerReader(ctx context.Context) {
+	for {
+		pkt, err := t.Inner.ReadPacket()
+		if err != nil {
+			return
+		}
+		payload := append([]byte(nil), pkt...)
+		select {
+		case <-ctx.Done():
+			return
+		case t.innerCh <- payload:
+		}
+	}
 }
 
 // EchoThroughNest sends an ICMP echo to 1.1.1.1 through the inner tunnel and
@@ -611,26 +691,10 @@ func (t *Tunnel) pump(ctx context.Context, tunFd int) error {
 // merely finishing their handshakes.
 func (t *Tunnel) EchoThroughNest(ctx context.Context) error {
 	id := uint16(rand.Intn(65535))
-	pkt := buildV4ICMP(netip.MustParseAddr("172.16.0.2"), netip.MustParseAddr("1.1.1.1"), id, 1)
+	pkt := buildV4ICMP(t.localV4, netip.MustParseAddr("1.1.1.1"), id, 1)
 	if _, err := t.Inner.WritePacket(pkt); err != nil {
 		return err
 	}
-
-	// ReadPacket blocks with no timeout, so the reader lives in its own
-	// goroutine and the wait below stays bounded.
-	packets := make(chan []byte, 16)
-	go func() {
-		for {
-			buf, err := t.Inner.ReadPacket()
-			if err != nil {
-				return
-			}
-			select {
-			case packets <- buf:
-			default:
-			}
-		}
-	}()
 
 	deadline := time.After(8 * time.Second)
 	for {
@@ -639,12 +703,73 @@ func (t *Tunnel) EchoThroughNest(ctx context.Context) error {
 			return ctx.Err()
 		case <-deadline:
 			return errors.New("no ICMP reply in 8s")
-		case buf := <-packets:
+		case buf := <-t.innerCh:
 			if len(buf) >= 28 && buf[9] == 1 && buf[20] == 0 {
 				if binary.BigEndian.Uint16(buf[24:26]) == id {
 					return nil
 				}
 			}
+		}
+	}
+}
+
+// ProbeExit asks Cloudflare's resolver, reached through the inner tunnel, which
+// address it sees the query from. The resolver's whoami.cloudflare.net TXT
+// debug record answers remote_ip and country_code, so the second-hop egress
+// shows up without speaking TCP over the raw L3 tunnel.
+func (t *Tunnel) ProbeExit(ctx context.Context) (ip, loc string, err error) {
+	q := new(dns.Msg)
+	q.SetQuestion(dns.Fqdn("whoami.cloudflare.net"), dns.TypeTXT)
+	q.Id = uint16(rand.Intn(65535))
+	query, err := q.Pack()
+	if err != nil {
+		return "", "", err
+	}
+
+	sport := uint16(33000 + rand.Intn(20000))
+	resolver := netip.MustParseAddr("1.1.1.1")
+	pkt := buildV4UDP(t.localV4, resolver, sport, 53, query)
+	if _, err = t.Inner.WritePacket(pkt); err != nil {
+		return "", "", err
+	}
+
+	readCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	for {
+		select {
+		case <-readCtx.Done():
+			return "", "", errors.New("whoami DNS timed out")
+		case buf := <-t.innerCh:
+			_, _, dport, payload, ok := demuxV4UDP(buf)
+			if !ok || dport != sport {
+				continue
+			}
+			ans := new(dns.Msg)
+			if err = ans.Unpack(payload); err != nil || ans.Id != q.Id {
+				continue
+			}
+			for _, rr := range ans.Answer {
+				txt, ok := rr.(*dns.TXT)
+				if !ok {
+					continue
+				}
+				for _, line := range txt.Txt {
+					key, value, found := strings.Cut(line, ":")
+					if !found {
+						continue
+					}
+					switch strings.TrimSpace(key) {
+					case "remote_ip":
+						ip = strings.TrimSpace(value)
+					case "country_code":
+						loc = strings.TrimSpace(value)
+					}
+				}
+			}
+			if ip == "" {
+				return "", "", errors.New("whoami answer carried no remote_ip")
+			}
+			return ip, loc, nil
 		}
 	}
 }

@@ -878,34 +878,36 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun fetchExit() {
         exitJob?.cancel()
-        // The nest transport has no proxy port to route a trace through, so
-        // there is nothing honest to show — and a direct request would report
-        // the carrier address.
-        if (store.transport() == KernelTransport.MASQUE_MM) {
-            _state.update { it.copy(noExit = true, exitIp = null, exitCountry = null, latencyMs = null) }
-            log("套娃隧道已建立（不显示出口 IP）")
-            return
-        }
         // The kernel engine keeps this app outside the tunnel, so a *direct*
         // trace is always the carrier, never the tunnel exit. Only the direct
         // WireGuard engine (where the app rides inside the interface) may fall
-        // back to a direct request.
+        // back to a direct request. The nest bridge probes its own egress and
+        // publishes it through the state file; [KernelBackend.exitInfo] reads it
+        // back like any other kernel transport.
         val directFallback = activeEngine != Engine.KERNEL
         exitJob = viewModelScope.launch {
-            repeat(3) { round ->
-                delay(if (round == 0) 900 else 1_500)
+            val delays = longArrayOf(900, 1_500, 2_000, 2_500, 3_000)
+            repeat(delays.size) { round ->
+                delay(delays[round])
                 val info = withContext(Dispatchers.IO) {
                     backend.exitInfo() ?: if (directFallback) fetchTrace() else null
                 }
                 if (info != null) {
                     _state.update {
-                        it.copy(exitIp = info.ip, exitCountry = info.country, latencyMs = backend.latencyMs() ?: it.latencyMs)
+                        it.copy(
+                            noExit = false,
+                            exitIp = info.ip,
+                            exitCountry = info.country,
+                            latencyMs = backend.latencyMs() ?: it.latencyMs,
+                        )
                     }
                     log("出口 ${info.ip} · ${info.country ?: "?"}")
                     return@launch
                 }
             }
-            log("出口信息暂时取不到（网络或 DNS 受限）", warn = true)
+            val reason = (backend as? KernelBackend)?.lastExitError()
+            val tail = reason?.let { "：$it" } ?: "（网络或 DNS 受限）"
+            log("出口信息暂时取不到$tail", warn = true)
         }
     }
 

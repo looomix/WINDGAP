@@ -59,4 +59,17 @@ class NestStateTest {
         assertFalse(back.up)
         assertNull(back.error)
     }
+
+    @Test
+    fun exitAddressRoundTrips() {
+        val dir = tmp.newFolder()
+        NestState.write(
+            dir,
+            NestSnapshot(up = true, exitIp = "203.0.113.7", exitCountry = "US", since = 7L),
+        )
+
+        val back = NestState.read(dir)
+        assertEquals("203.0.113.7", back.exitIp)
+        assertEquals("US", back.exitCountry)
+    }
 }
