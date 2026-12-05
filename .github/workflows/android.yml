@@ -73,6 +73,10 @@ jobs:
           #  - cmfa: mihomo otherwise starts its internal Android package
           #    manager and reads /data/system/packages.xml, which a normal app
           #    cannot read; that start failure aborts the TUN as well.
+          # app/libs is not tracked (the aar is 139 MB), so the directory the
+          # bind writes into may not exist: gomobile then fails with
+          # "open ../app/libs/wgbridge.aar: no such file or directory".
+          mkdir -p ../app/libs
           gomobile bind -v -tags "with_gvisor,cmfa" \
             -target=android/arm,android/arm64,android/amd64 -androidapi 24 \
             -o ../app/libs/wgbridge.aar .
