@@ -300,6 +300,7 @@ private fun ExitChip(state: UiState) {
     val text = when {
         state.phase == Phase.UP && state.exitIp != null ->
             "${state.exitIp}${state.exitCountry?.let { " · $it" } ?: ""}"
+        state.phase == Phase.UP && state.noExit -> "双层隧道 · 不显示出口"
         state.phase == Phase.UP -> "正在确认出口…"
         else -> "未接入"
     }

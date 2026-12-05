@@ -67,6 +67,8 @@ data class UiState(
     val endpointHost: String = Endpoints.automatic.host,
     val exitIp: String? = null,
     val exitCountry: String? = null,
+    /** True when the current transport cannot (or must not) disclose an exit. */
+    val noExit: Boolean = false,
     /** Round trip through the tunnel, measured by the engine's own probe. */
     val latencyMs: Long? = null,
     val startedAt: Long? = null,
@@ -725,6 +727,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                     busy = false,
                     exitIp = null,
                     exitCountry = null,
+                    noExit = false,
                     latencyMs = null,
                     startedAt = null,
                     rxBytes = 0,
@@ -799,6 +802,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
                 startedAt = null,
                 exitIp = null,
                 exitCountry = null,
+                noExit = false,
                 latencyMs = null,
                 progress = null,
                 connectedPath = null,
@@ -867,6 +871,7 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         // there is nothing honest to show — and a direct request would report
         // the carrier address.
         if (store.transport() == KernelTransport.MASQUE_MM) {
+            _state.update { it.copy(noExit = true, exitIp = null, exitCountry = null, latencyMs = null) }
             log("套娃隧道已建立（不显示出口 IP）")
             return
         }

@@ -107,6 +107,12 @@ func quicConf() *quic.Config {
 		InitialPacketSize: 1242,
 		KeepAlivePeriod:   25 * time.Second,
 		MaxIdleTimeout:    60 * time.Second,
+		// quic-go's default is 5s, which is far too tight for a handshake
+		// carried through the outer tunnel on a mobile link: one dropped
+		// Initial and the retransmit misses the idle window, and the dial
+		// fails with "timeout: no recent network activity" even though the
+		// path is fine. Match the 25s dial budget instead.
+		HandshakeIdleTimeout: 20 * time.Second,
 	}
 }
 
@@ -179,40 +185,55 @@ func DialNest(ctx context.Context, cfg NestConfig) (*Tunnel, error) {
 		return nil, fmt.Errorf("outer address: %w", err)
 	}
 
-	// UDP-over-IP wrapper: this is the "inside" of the outer tunnel.
-	innerPC := newUDPOverIP(outerConn, local, net.JoinHostPort(cfg.InnerEndpoint, "443"))
-
-	innerAddr := innerPC.RemoteAddr()
-	innerQuic, err := quic.Dial(nestCtx, innerPC, innerAddr, innerTLS, quicConf())
-	if err != nil {
-		_ = innerPC.Close()
+	// The inner layer dials through the outer tunnel. It gets its own budget
+	// (the outer handshake must not starve it) and one retry: the outer tunnel
+	// is already live, so a dropped inner handshake is cheap to redo, and this
+	// is exactly the path that used to fail intermittently on mobile links.
+	var innerConn *connectip.Conn
+	var innerClosers []io.Closer
+	var innerErr error
+	for attempt := 0; attempt < 2 && innerConn == nil; attempt++ {
+		innerCtx, innerCancel := context.WithTimeout(ctx, 25*time.Second)
+		innerConn, innerClosers, innerErr = dialInnerLayer(innerCtx, outerConn, local, cfg.InnerEndpoint, innerTLS)
+		innerCancel()
+	}
+	if innerConn == nil {
 		_ = outerConn.Close()
 		_ = outerTr.Close()
 		_ = outerQuic.CloseWithError(0, "inner failed")
 		_ = pc.Close()
-		return nil, fmt.Errorf("inner quic: %w", err)
-	}
-
-	innerTr, innerConn, err := masque.ConnectTunnel(nestCtx, innerQuic, nestConnect)
-	if err != nil {
-		_ = innerQuic.CloseWithError(0, "inner connect-ip failed")
-		_ = innerPC.Close()
-		_ = outerConn.Close()
-		_ = outerTr.Close()
-		_ = outerQuic.CloseWithError(0, "outer done")
-		_ = pc.Close()
-		return nil, fmt.Errorf("inner connect-ip: %w", err)
+		if innerErr == nil {
+			innerErr = errors.New("inner layer failed after retries")
+		}
+		return nil, fmt.Errorf("inner quic: %w", innerErr)
 	}
 
 	t := &Tunnel{
 		Outer: outerConn,
 		Inner: innerConn,
-		closers: []io.Closer{
-			innerTr, quicCloser{innerQuic}, innerPC,
-			outerTr, quicCloser{outerQuic}, outerConn, pc,
-		},
+		closers: append(innerClosers,
+			outerTr, quicCloser{outerQuic}, outerConn, pc),
 	}
 	return t, nil
+}
+
+// dialInnerLayer dials the inner QUIC and CONNECT-IP through the live outer
+// CONNECT-IP connection, and returns the connection plus everything that must
+// be closed to tear that layer down.
+func dialInnerLayer(ctx context.Context, outer *connectip.Conn, local netip.Addr, endpoint string, tlsConf *tls.Config) (*connectip.Conn, []io.Closer, error) {
+	pc := newUDPOverIP(outer, local, net.JoinHostPort(endpoint, "443"))
+	qc, err := quic.Dial(ctx, pc, pc.RemoteAddr(), tlsConf, quicConf())
+	if err != nil {
+		_ = pc.Close()
+		return nil, nil, err
+	}
+	tr, conn, err := masque.ConnectTunnel(ctx, qc, nestConnect)
+	if err != nil {
+		_ = qc.CloseWithError(0, "inner connect-ip failed")
+		_ = pc.Close()
+		return nil, nil, err
+	}
+	return conn, []io.Closer{tr, quicCloser{qc}, pc}, nil
 }
 
 type quicCloser struct{ c *quic.Conn }
