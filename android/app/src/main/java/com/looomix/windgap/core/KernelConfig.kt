@@ -27,7 +27,22 @@ enum class KernelMode(val stored: String, val label: String) {
  */
 enum class KernelTransport(val stored: String, val label: String) {
     WIREGUARD("wg", "WireGuard"),
-    AWG("awg", "AWG");
+    AWG("awg", "AWG"),
+
+    /**
+     * WARP-in-WARP: two enrolled devices chained with `dialer-proxy`, so the
+     * inner handshake leaves the phone already wrapped in the outer tunnel.
+     * Cloudflare sees two unrelated peers and one of them only ever talks to the
+     * other's exit.
+     */
+    GOOL("gool", "GOOL"),
+
+    /**
+     * MASQUE over HTTP/3. A different credential, not a different network: the
+     * client proves itself with an ECDSA certificate instead of a curve25519
+     * key, so a MASQUE run needs its own enrolment ([MasqueRegistrar]).
+     */
+    MASQUE("masque", "MASQUE");
 
     companion object {
         fun of(stored: String?): KernelTransport =
@@ -65,6 +80,10 @@ data class KernelOptions(
     val ports: List<Int> = Endpoints.ports,
     val mtu: Int = 1500,
     val transport: KernelTransport = KernelTransport.WIREGUARD,
+    /** Present once a MASQUE device is enrolled; required by [KernelTransport.MASQUE]. */
+    val masque: MasqueAccount? = null,
+    /** Second identity for [KernelTransport.GOOL]; the first one rides outside. */
+    val inner: WarpAccount? = null,
     val appSplit: AppSplit = AppSplit.OFF,
     /** Packages named by [appSplit]; ignored when it is [AppSplit.OFF]. */
     val splitApps: Set<String> = emptySet(),
@@ -149,27 +168,35 @@ object KernelConfig {
             appendLine("    - 1.0.0.1")
             appendLine()
             appendLine("proxies:")
-            // One junk profile for every outbound of this run: the edge drops
-            // unknown packets, so the only thing the numbers change is what a
-            // middlebox sees. Desktop regenerates them each connect; so do we.
-            val awg = if (options.transport == KernelTransport.AWG) AwgJunk.random() else null
-            ports.forEach { port ->
-                appendLine("  - name: warp-$port")
-                appendLine("    type: wireguard")
-                append("    server: ").appendLine(host)
-                appendLine("    port: $port")
-                appendLine("    ip: $v4")
-                if (options.ipv6 && v6 != null) appendLine("    ipv6: $v6")
-                appendLine("    private-key: ${account.privateKey}")
-                appendLine("    public-key: ${account.peerPublicKey}")
-                appendLine("    udp: true")
-                appendLine("    mtu: 1280")
-                // Endpoint may be typed as a host name; resolve it through the
-                // core's own resolver instead of the system one.
-                appendLine("    remote-dns-resolve: true")
-                appendLine("    dns:")
-                appendLine("      - 1.1.1.1")
-                if (awg != null) awg.writeTo(this)
+            // What the group balances over: one entry per usable outbound.
+            val members = when (options.transport) {
+                KernelTransport.MASQUE -> {
+                    val masque = requireNotNull(options.masque) {
+                        "MASQUE 需要先注册 MASQUE 设备"
+                    }
+                    listOf(writeMasque(masque, options))
+                }
+                KernelTransport.GOOL -> writeNested(host, ports, v4, v6, account, options)
+                else -> {
+                    // One junk profile for every outbound of this run: the edge
+                    // drops unknown packets, so the only thing the numbers
+                    // change is what a middlebox sees. Desktop regenerates them
+                    // each connect; so do we.
+                    val awg = if (options.transport == KernelTransport.AWG) AwgJunk.random() else null
+                    ports.forEach { port ->
+                        writeWireGuard(
+                            name = "warp-$port",
+                            host = host,
+                            port = port,
+                            v4 = v4,
+                            v6 = if (options.ipv6) v6 else null,
+                            privateKey = account.privateKey,
+                            peerKey = account.peerPublicKey,
+                            junk = awg,
+                        )
+                    }
+                    ports.map { "warp-$it" }
+                }
             }
             appendLine()
             appendLine("proxy-groups:")
@@ -181,11 +208,110 @@ object KernelConfig {
             appendLine("    tolerance: 60")
             appendLine("    lazy: false")
             appendLine("    proxies:")
-            ports.forEach { port -> appendLine("      - warp-$port") }
+            members.forEach { appendLine("      - $it") }
             appendLine()
             appendLine("rules:")
             rules(options).forEach { appendLine("  - $it") }
         }
+    }
+
+    /** One WireGuard outbound; [proxy] chains it behind another outbound. */
+    private fun StringBuilder.writeWireGuard(
+        name: String,
+        host: String,
+        port: Int,
+        v4: String,
+        v6: String?,
+        privateKey: String,
+        peerKey: String,
+        junk: AwgJunk? = null,
+        proxy: String? = null,
+    ) {
+        appendLine("  - name: $name")
+        appendLine("    type: wireguard")
+        if (proxy != null) appendLine("    dialer-proxy: $proxy")
+        append("    server: ").appendLine(host)
+        appendLine("    port: $port")
+        appendLine("    ip: $v4")
+        if (v6 != null) appendLine("    ipv6: $v6")
+        appendLine("    private-key: $privateKey")
+        appendLine("    public-key: $peerKey")
+        appendLine("    udp: true")
+        appendLine("    mtu: 1280")
+        // Endpoint may be typed as a host name; resolve it through the core's
+        // own resolver instead of the system one.
+        appendLine("    remote-dns-resolve: true")
+        appendLine("    dns:")
+        appendLine("      - 1.1.1.1")
+        junk?.writeTo(this)
+    }
+
+    /**
+     * GOOL: every inner outbound dials through the outer one with the same port,
+     * so a dead port is retried end-to-end by the url-test group rather than
+     * leaving a half-open chain behind.
+     */
+    private fun StringBuilder.writeNested(
+        host: String,
+        ports: List<Int>,
+        v4: String,
+        v6: String?,
+        outer: WarpAccount,
+        options: KernelOptions,
+    ): List<String> {
+        val inner = requireNotNull(options.inner) { "GOOL 需要第二个设备身份" }
+        val innerV4 = inner.addressV4.substringBefore('/').ifBlank { "172.16.0.2" }
+        val innerV6 = inner.addressV6.substringBefore('/').ifBlank { null }
+        ports.forEach { port ->
+            writeWireGuard(
+                name = "warp-$port",
+                host = host,
+                port = port,
+                v4 = v4,
+                v6 = v6,
+                privateKey = outer.privateKey,
+                peerKey = outer.peerPublicKey,
+            )
+            writeWireGuard(
+                name = "warp-$port-in",
+                host = host,
+                port = port,
+                v4 = innerV4,
+                v6 = if (options.ipv6) innerV6 else null,
+                privateKey = inner.privateKey,
+                peerKey = inner.peerPublicKey,
+                proxy = "warp-$port",
+            )
+        }
+        return ports.map { "warp-$it-in" }
+    }
+
+    /**
+     * The MASQUE outbound. The endpoint is an address on the edge's MASQUE pool
+     * (not the WireGuard one), TLS is authenticated with the enrolled ECDSA
+     * certificate, and the interface addresses come from that enrolment — a
+     * WireGuard identity has none of these. Only HTTP/3 is emitted: Cloudflare's
+     * HTTP/2 listener is not reachable from the networks this app targets, and
+     * shipping an option that never completes a handshake is worse than leaving
+     * it out.
+     */
+    private fun StringBuilder.writeMasque(masque: MasqueAccount, options: KernelOptions): String {
+        val v6 = masque.addressV6.substringBefore('/').ifBlank { null }
+        appendLine("  - name: warp-masque")
+        appendLine("    type: masque")
+        appendLine("    server: ${masque.endpoint}")
+        appendLine("    port: 443")
+        appendLine("    private-key: ${masque.privateKeyDer}")
+        appendLine("    public-key: ${masque.peerPublicKeyDer}")
+        appendLine("    ip: ${masque.addressV4.substringBefore('/').ifBlank { "172.16.0.2" }}")
+        if (options.ipv6 && v6 != null) appendLine("    ipv6: $v6")
+        appendLine("    sni: ${MasqueAccount.SNI}")
+        appendLine("    udp: true")
+        appendLine("    mtu: 1280")
+        appendLine("    remote-dns-resolve: true")
+        appendLine("    dns:")
+        appendLine("      - 1.1.1.1")
+        return "warp-masque"
     }
 
     /**

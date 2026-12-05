@@ -4,6 +4,7 @@ import com.looomix.windgap.core.KernelConfig
 import com.looomix.windgap.core.KernelMode
 import com.looomix.windgap.core.KernelOptions
 import com.looomix.windgap.core.KernelTransport
+import com.looomix.windgap.core.MasqueAccount
 import com.looomix.windgap.core.WarpAccount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +28,25 @@ class KernelConfigTest {
         addressV4 = "172.16.0.2/32",
         addressV6 = "2606:4700:110:8a1::2/128",
         accountId = "abc12345",
+        endpointHost = "162.159.192.1",
+    )
+
+    private val masque = MasqueAccount(
+        privateKeyDer = "MIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgAAAA",
+        peerPublicKeyDer = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAAAA",
+        addressV4 = "172.16.0.2",
+        addressV6 = "2606:4700:110:8a1::2",
+        accountId = "masque01",
+        token = "t",
+    )
+
+    private val inner = WarpAccount(
+        privateKey = "C".repeat(43) + "=",
+        publicKey = "C".repeat(43) + "=",
+        peerPublicKey = peerKey,
+        addressV4 = "172.16.0.3/32",
+        addressV6 = "2606:4700:110:8a1::3/128",
+        accountId = "def67890",
         endpointHost = "162.159.192.1",
     )
 
@@ -65,6 +85,39 @@ class KernelConfigTest {
         // One outbound per WARP port, so each constant appears once per outbound.
         assertEquals(4, Regex("h1: \"1\"").findAll(cfg).count())
         assertEquals(4, Regex("h4: \"4\"").findAll(cfg).count())
+    }
+
+    @Test
+    fun goolChainsEveryInnerOutboundThroughItsOuter() {
+        val cfg = build(
+            options = KernelOptions(
+                transport = KernelTransport.GOOL,
+                inner = inner,
+            ),
+        )
+        // One outer and one inner per port, and the inner one must name its
+        // carrier -- a chain without dialer-proxy silently falls back to direct.
+        val ports = KernelOptions().ports
+        ports.forEach { port ->
+            assertTrue("missing outer $port", cfg.contains("name: warp-$port\n"))
+            assertTrue("missing inner $port", cfg.contains("name: warp-$port-in"))
+        }
+        assertEquals(ports.size, Regex("dialer-proxy: warp-").findAll(cfg).count())
+        assertTrue("inner identity not used", cfg.contains(inner.privateKey))
+        assertTrue("inner address not used", cfg.contains("172.16.0.3"))
+    }
+
+    @Test
+    fun masqueOutboundUsesTheEnrolledCertificateAndEdgePool() {
+        val cfg = build(options = KernelOptions(transport = KernelTransport.MASQUE, masque = masque))
+        assertTrue(cfg.contains("type: masque"))
+        assertTrue(cfg.contains("server: ${MasqueAccount.DEFAULT_ENDPOINT}"))
+        assertTrue(cfg.contains("private-key: ${masque.privateKeyDer}"))
+        assertTrue(cfg.contains("public-key: ${masque.peerPublicKeyDer}"))
+        assertTrue(cfg.contains("sni: ${MasqueAccount.SNI}"))
+        // MASQUE terminates on 443; the WireGuard port sweep is meaningless here.
+        assertFalse("WireGuard outbounds leaked into a MASQUE run", cfg.contains("type: wireguard"))
+        assertFalse(cfg.contains("port: 2408"))
     }
 
     @Test

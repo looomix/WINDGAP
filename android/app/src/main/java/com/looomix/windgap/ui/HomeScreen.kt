@@ -223,8 +223,24 @@ private fun TransportCard(state: UiState) {
                 "内核模式可选"
             },
         ),
-        Transport("GOOL", false, "开发中"),
-        Transport("MASQUE", false, "开发中"),
+        Transport(
+            "GOOL",
+            state.engine == Engine.KERNEL,
+            if (state.engine == Engine.KERNEL && state.kernelTransport == KernelTransport.GOOL) {
+                "已选中 · 内核"
+            } else {
+                "内核模式可选"
+            },
+        ),
+        Transport(
+            "MASQUE",
+            state.engine == Engine.KERNEL,
+            if (state.engine == Engine.KERNEL && state.kernelTransport == KernelTransport.MASQUE) {
+                "已选中 · 内核"
+            } else {
+                "内核模式可选"
+            },
+        ),
         Transport("MASQUE H2", false, "开发中"),
         Transport("MASQUE in MASQUE", false, "开发中"),
     )

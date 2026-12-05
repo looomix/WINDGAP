@@ -18,6 +18,7 @@ import com.looomix.windgap.core.KernelConfig
 import com.looomix.windgap.core.AppSplit
 import com.looomix.windgap.core.KernelMode
 import com.looomix.windgap.core.KernelTransport
+import com.looomix.windgap.core.MasqueRegistrar
 import com.looomix.windgap.core.Paths
 import com.looomix.windgap.core.Probe
 import com.looomix.windgap.core.TunnelBackend
@@ -267,6 +268,19 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
         if (keepSession) runCatching { withContext(Dispatchers.IO) { backend.down() } }
 
         var account: WarpAccount = _state.value.account ?: registerIdentity() ?: return
+
+        // MASQUE and GOOL need a credential the plain WireGuard identity does not
+        // carry: an EC enrolment for one, a second device for the other. Doing it
+        // here, before the interface is built, keeps the core from starting with
+        // a config that is missing half of its chain.
+        if (activeEngine == Engine.KERNEL) {
+            val problem = ensureTransportAssets(account)
+            if (problem != null) {
+                _state.update { it.copy(phase = Phase.ERROR, busy = false, progress = null, error = problem) }
+                log(problem, warn = true)
+                return
+            }
+        }
 
         val allPaths = planPaths(_state.value.endpointHost)
         // The kernel tries every port inside one config (one outbound each, a
@@ -519,6 +533,40 @@ class WindgapViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 log("测速没有可用的接入点，当前网络可能整体不通", warn = true)
             }
+        }
+    }
+
+    /**
+     * Enrols whatever the selected transport still lacks. Returns a user-facing
+     * reason when the enrolment failed, so the connect path can stop with a cause
+     * instead of starting a core that will never handshake.
+     */
+    private suspend fun ensureTransportAssets(account: WarpAccount): String? {
+        val transport = store.transport()
+        return try {
+            when (transport) {
+                KernelTransport.MASQUE -> if (store.masque() == null) {
+                    log("正在注册 MASQUE 设备…")
+                    val masque = withContext(Dispatchers.IO) {
+                        MasqueRegistrar.register(account.publicKey)
+                    }
+                    store.setMasque(masque)
+                    log("MASQUE 设备已就绪 ${masque.accountId.take(8)}…")
+                    null
+                } else null
+                KernelTransport.GOOL -> if (store.inner() == null) {
+                    log("正在注册 GOOL 内层设备…")
+                    val inner = withContext(Dispatchers.IO) {
+                        WarpRegistrar.register(_state.value.endpointHost)
+                    }
+                    store.setInner(inner)
+                    log("GOOL 内层设备已就绪 ${inner.shortId}…")
+                    null
+                } else null
+                KernelTransport.WIREGUARD, KernelTransport.AWG -> null
+            }
+        } catch (t: Throwable) {
+            "为「${transport.label}」准备设备失败：${humanize(t)}"
         }
     }
 

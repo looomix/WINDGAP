@@ -60,6 +60,22 @@ WARP 直连引擎只走一条闭环：轻、省电、默认。内核模式把 mi
 出口 IP 在两张引擎下都是真实值：内核模式经内核的混合端口（`127.0.0.1:7890` 或自定义）发起
 `cdn-cgi/trace`，直连模式因为应用本身在隧道内，直接请求即可。
 
+### 1.4.5：GOOL 与 MASQUE
+
+- **GOOL（WARP-in-WARP）**：两个已注册设备用 `dialer-proxy` 串起来，内层握手从外层出口发出。
+  首次选择 GOOL 会自动注册第二个身份并单独存放——轮换可见身份不会悄悄改掉这条链。
+  验证：Linux 上用两个真 WARP 设备跑同一条链，出口 IP 与单跳不同、`cdn-cgi/trace` 返回 `warp=on`。
+- **MASQUE**：这一次真正落地了，而且不是移植——mihomo 自带 `masque` 出站，服务端就是
+  `consumer-masque.cloudflareclient.com`。卡点从来不是平台，而是**凭证形态**：WireGuard 身份是
+  curve25519 密钥，MASQUE 要 ECDSA P-256 客户端证书。所以改用两步注册：先用普通 WireGuard 形状的
+  设备换一个 id/token，再用 `PATCH /reg/{id}` 把设备切成 `tunnel_type: masque` 并换上 EC 公钥。
+  客户端私钥 `Key.getEncoded()` 出来是 PKCS#8，而内核只吃 SEC1，所以注册时把外层 SEQUENCE 拆掉，
+  只存 SEC1；边缘公钥是 PEM，也在这里转成 DER。
+  验证：真 WARP MASQUE 设备 + 真 mihomo，`curl` 取 `cdn-cgi/trace` 返回 `warp=on`（ip `104.28.208.150`）。
+- **仍然开发中**：MASQUE H2（Cloudflare 的 HTTP/2 监听器从本机网络握手被重置，没有可用组合，
+  不点亮）、MASQUE-in-MASQUE（mihomo 的 masque 出站不支持把 QUIC 拨号再套进另一个 masque，
+  需要把桌面 `nest.go` 那套 netstack 套娃搬进桥）。
+
 ### 1.4.4：按应用分流与 AWG（协议矩阵第 2 项）
 
 - **按应用分流**（设置 → 按应用分流）：全部应用 / 仅选中的应用 / 除选中的应用，配一个可搜索的

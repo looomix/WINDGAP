@@ -112,10 +112,15 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (state.kernelTransport == KernelTransport.AWG) {
-                        "AmneziaWG：同样的 WARP 握手，前面加随机垃圾包，专门对付识别 WireGuard 的网络。"
-                    } else {
-                        "WireGuard：最省电，能直连时优先用它。"
+                    when (state.kernelTransport) {
+                        KernelTransport.AWG ->
+                            "AmneziaWG：同样的 WARP 握手，前面加随机垃圾包，专门对付识别 WireGuard 的网络。"
+                        KernelTransport.GOOL ->
+                            "GOOL：两跳 WARP 套娃，内层握手从外层出口发出；首次连接会自动注册第二个设备。"
+                        KernelTransport.MASQUE ->
+                            "MASQUE：用 ECDSA 证书走 HTTP/3，跟 WireGuard 完全不同的识别特征；首次连接会自动注册 MASQUE 设备。"
+                        KernelTransport.WIREGUARD ->
+                            "WireGuard：最省电，能直连时优先用它。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = p.faint,

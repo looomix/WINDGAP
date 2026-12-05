@@ -1,0 +1,237 @@
+package com.looomix.windgap.core
+
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
+import java.text.SimpleDateFormat
+import java.util.Base64
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * A WARP device enrolled for MASQUE instead of WireGuard.
+ *
+ * The tunnel is still Cloudflare's, but the credential is different: an ECDSA
+ * P-256 client certificate presented over TLS, plus the edge's own P-256 public
+ * key to pin it. WireGuard keys are curve25519 and cannot be reused here, so a
+ * MASQUE run needs its own registration — the second request of the enrolment
+ * (`PATCH /reg/{id}`) is what swaps the device from `tunnel_type: wireguard` to
+ * `tunnel_type: masque` and replaces the key with the EC one.
+ *
+ * [privateKeyDer] and [peerPublicKeyDer] are base64 of DER, which is the shape
+ * the core's `masque` outbound parses (`x509.ParseECPrivateKey` and
+ * `x509.ParsePKIXPublicKey`); Cloudflare answers with the peer key as PEM, so it
+ * is unwrapped once at registration instead of on every connect.
+ */
+data class MasqueAccount(
+    val privateKeyDer: String,
+    val peerPublicKeyDer: String,
+    val addressV4: String,
+    val addressV6: String,
+    val accountId: String,
+    val token: String,
+    val endpoint: String = DEFAULT_ENDPOINT,
+) {
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("private_key_der", privateKeyDer)
+        put("peer_public_key_der", peerPublicKeyDer)
+        put("address_v4", addressV4)
+        put("address_v6", addressV6)
+        put("account_id", accountId)
+        put("token", token)
+        put("endpoint", endpoint)
+    }
+
+    companion object {
+        /** Any of the edge's MASQUE addresses; the pools are 162.159.198.1/32 and .2/32. */
+        const val DEFAULT_ENDPOINT = "162.159.198.2"
+
+        /** The SNI Cloudflare's MASQUE listener answers on. */
+        const val SNI = "consumer-masque.cloudflareclient.com"
+
+        fun fromJson(o: JSONObject): MasqueAccount? = runCatching {
+            val priv = o.getString("private_key_der")
+            val peer = o.getString("peer_public_key_der")
+            if (priv.isBlank() || peer.isBlank()) return null
+            MasqueAccount(
+                privateKeyDer = priv,
+                peerPublicKeyDer = peer,
+                addressV4 = o.optString("address_v4").ifBlank { "172.16.0.2" },
+                addressV6 = o.optString("address_v6"),
+                accountId = o.optString("account_id"),
+                token = o.optString("token"),
+                endpoint = o.optString("endpoint").ifBlank { DEFAULT_ENDPOINT },
+            )
+        }.getOrNull()
+    }
+}
+
+/**
+ * Enrols a MASQUE device. Same API as [WarpRegistrar], different body: the
+ * first call must still look like a stock WireGuard client (Cloudflare checks
+ * the shape of the key), and only the second call — authenticated with the
+ * token from the first — is allowed to switch the device to MASQUE.
+ *
+ * Stateless; call it on an IO dispatcher.
+ */
+object MasqueRegistrar {
+
+    private const val REGISTER_URL = "https://api.cloudflareclient.com/v0a4471/reg"
+    private const val USER_AGENT = "WARP for Android"
+    private const val CLIENT_VERSION = "a-6.35-4471"
+
+    /**
+     * [warpPublicKey] is any base64 curve25519 public key this install already
+     * owns. Reusing the active WireGuard identity keeps the device count down and
+     * means the first call cannot be mistaken for a malformed enrol.
+     */
+    fun register(warpPublicKey: String): MasqueAccount {
+        val generated = KeyPairGenerator.getInstance("EC").apply {
+            initialize(ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair()
+
+        val privateDer = base64(ecPrivateKeyToSec1(generated.private.encoded))
+        val publicDer = base64(generated.public.encoded)
+
+        val first = post(
+            method = "POST",
+            url = REGISTER_URL,
+            token = null,
+            body = JSONObject().apply {
+                put("key", warpPublicKey)
+                put("install_id", "")
+                put("fcm_token", "")
+                put("tos", isoTimestamp())
+                put("model", "PC")
+                put("serial_number", base64(ByteArray(8) { (it + 48).toByte() }))
+                put("os_version", "10")
+                put("key_type", "curve25519")
+                put("tunnel_type", "wireguard")
+                put("locale", "en_US")
+            },
+        )
+
+        val id = first.optString("id")
+        val token = first.optString("token")
+        check(id.isNotBlank() && token.isNotBlank()) { "MASQUE 注册响应缺少 id 或 token" }
+
+        val enrolled = post(
+            method = "PATCH",
+            url = "$REGISTER_URL/$id",
+            token = token,
+            body = JSONObject().apply {
+                put("key", publicDer)
+                put("key_type", "secp256r1")
+                put("tunnel_type", "masque")
+                put("name", "windgap")
+            },
+        )
+
+        val device = enrolled.optJSONObject("result") ?: enrolled
+        val config = device.optJSONObject("config") ?: JSONObject()
+        val peer = config.optJSONArray("peers")?.optJSONObject(0)
+            ?: error("MASQUE 注册响应缺少 peers")
+        val peerPem = peer.optString("public_key")
+        check(peerPem.isNotBlank()) { "MASQUE 注册响应缺少边缘公钥" }
+        val addresses = config.optJSONObject("interface")
+            ?.optJSONObject("addresses")
+
+        return MasqueAccount(
+            privateKeyDer = privateDer,
+            peerPublicKeyDer = base64(pemToDer(peerPem)),
+            addressV4 = addresses?.optString("v4").orEmpty().ifBlank { "172.16.0.2" },
+            addressV6 = addresses?.optString("v6").orEmpty(),
+            accountId = id,
+            token = token,
+        )
+    }
+
+    private fun post(method: String, url: String, token: String?, body: JSONObject): JSONObject {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 20_000
+            readTimeout = 20_000
+            doInput = true
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("CF-Client-Version", CLIENT_VERSION)
+            setRequestProperty("Accept", "application/json")
+            if (token != null) setRequestProperty("Authorization", "Bearer $token")
+        }
+        try {
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.let { stream ->
+                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            }.orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("MASQUE 注册失败 HTTP $code ${text.take(160)}")
+            }
+            return JSONObject(text)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun base64(bytes: ByteArray): String =
+        Base64.getEncoder().encodeToString(bytes)
+
+    /**
+     * `Key.getEncoded()` on an EC private key is PKCS#8, while the core asks for
+     * SEC1 (`x509.MarshalECPrivateKey` is what produced the desktop key). The
+     * PKCS#8 wrapper is a fixed prefix around the SEC1 blob, so unwrap it by
+     * walking the outer SEQUENCE: version INTEGER, algorithm SEQUENCE, then the
+     * OCTET STRING that holds SEC1.
+     */
+    internal fun ecPrivateKeyToSec1(pkcs8: ByteArray): ByteArray {
+        var i = 0
+        require(pkcs8[i].toInt() and 0xFF == 0x30) { "PKCS#8 不是 SEQUENCE" }
+        i++
+        i += derLength(pkcs8, i).second
+        // version
+        if (pkcs8[i].toInt() and 0xFF == 0x02) {
+            i++
+            i += derLength(pkcs8, i).second
+        }
+        // algorithm identifier
+        require(pkcs8[i].toInt() and 0xFF == 0x30) { "PKCS#8 缺少算法标识" }
+        i++
+        i += derLength(pkcs8, i).second
+        require(pkcs8[i].toInt() and 0xFF == 0x04) { "PKCS#8 缺少私钥 OCTET STRING" }
+        i++
+        val (len, sizeBytes) = derLength(pkcs8, i)
+        i += sizeBytes
+        return pkcs8.copyOfRange(i, i + len)
+    }
+
+    /** Returns (length, bytesUsedByTheLengthField). */
+    private fun derLength(buf: ByteArray, at: Int): Pair<Int, Int> {
+        val first = buf[at].toInt() and 0xFF
+        if (first < 0x80) return first to 1
+        val count = first and 0x7F
+        var len = 0
+        for (k in 0 until count) len = (len shl 8) or (buf[at + 1 + k].toInt() and 0xFF)
+        return len to count + 1
+    }
+
+    /** Cloudflare hands the edge key back as PEM; DER is what the core parses. */
+    internal fun pemToDer(pem: String): ByteArray {
+        val body = pem.lineSequence()
+            .filterNot { it.startsWith("-----") || it.isBlank() }
+            .joinToString("")
+        return Base64.getDecoder().decode(body)
+    }
+
+    private fun isoTimestamp(): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        fmt.timeZone = TimeZone.getTimeZone("UTC")
+        return fmt.format(Date())
+    }
+}

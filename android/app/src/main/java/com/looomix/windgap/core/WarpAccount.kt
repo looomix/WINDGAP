@@ -172,6 +172,27 @@ class AccountStore(context: Context) {
         prefs.edit().putString(KEY_TRANSPORT, value.stored).apply()
     }
 
+    /** The MASQUE enrolment, kept apart from the WireGuard identities above. */
+    fun masque(): MasqueAccount? =
+        prefs.getString(KEY_MASQUE, null)?.let { MasqueAccount.fromJson(org.json.JSONObject(it)) }
+
+    fun setMasque(value: MasqueAccount?) {
+        if (value == null) prefs.edit().remove(KEY_MASQUE).apply()
+        else prefs.edit().putString(KEY_MASQUE, value.toJson().toString()).apply()
+    }
+
+    /**
+     * The inner identity GOOL wraps inside the outer one. Deliberately a separate
+     * slot: rotating the visible identity must not silently repoint the chain.
+     */
+    fun inner(): WarpAccount? =
+        prefs.getString(KEY_INNER, null)?.let { WarpAccount.fromJson(it) }
+
+    fun setInner(value: WarpAccount?) {
+        if (value == null) prefs.edit().remove(KEY_INNER).apply()
+        else prefs.edit().putString(KEY_INNER, value.toJson().toString()).apply()
+    }
+
     /** Per-app routing preset, enforced by VpnService before the core sees a packet. */
     fun appSplit(): AppSplit = AppSplit.of(prefs.getString(KEY_APP_SPLIT, null))
 
@@ -266,6 +287,8 @@ class AccountStore(context: Context) {
         const val KEY_IPV6 = "ipv6"
         const val KEY_DIRECT_DOMAINS = "direct_domains"
         const val KEY_TRANSPORT = "transport"
+        const val KEY_MASQUE = "masque_device"
+        const val KEY_INNER = "inner_device"
         const val KEY_APP_SPLIT = "app_split"
         const val KEY_SPLIT_APPS = "split_apps"
         const val KEY_PROXY_DOMAINS = "proxy_domains"

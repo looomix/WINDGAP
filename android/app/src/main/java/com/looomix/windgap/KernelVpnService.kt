@@ -99,6 +99,8 @@ class KernelVpnService : VpnService() {
                 directDomains = KernelConfig.parseDomains(store.directDomains()),
                 proxyDomains = KernelConfig.parseDomains(store.proxyDomains()),
                 transport = store.transport(),
+                masque = store.masque(),
+                inner = store.inner(),
                 appSplit = store.appSplit(),
                 splitApps = store.splitApps(),
             )
