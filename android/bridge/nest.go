@@ -166,17 +166,32 @@ func DialNest(ctx context.Context, cfg NestConfig) (*Tunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	pc, err := net.ListenPacket("udp", ":0")
-	if err != nil {
-		return nil, err
+	// The outer dial is the one handshake that has no tunnel beneath it yet, so
+	// a single dropped Initial on a lossy link used to doom the whole nest even
+	// though the path is fine. Retry it on a fresh socket, exactly like the
+	// inner layer already does; a dropped reply is simply asked again.
+	var (
+		outerQuic *quic.Conn
+		outerErr  error
+		outerPc   net.PacketConn
+	)
+	for attempt := 0; attempt < 2 && outerQuic == nil; attempt++ {
+		pc, err := net.ListenPacket("udp", ":0")
+		if err != nil {
+			return nil, err
+		}
+		dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		outerQuic, outerErr = quic.Dial(dialCtx, pc, outerAddr, outerTLS, quicConf())
+		cancel()
+		if outerErr != nil {
+			_ = pc.Close()
+			logf("nest: outer quic attempt %d: %v", attempt+1, outerErr)
+			continue
+		}
+		outerPc = pc
 	}
-
-	dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	outerQuic, err := quic.Dial(dialCtx, pc, outerAddr, outerTLS, quicConf())
-	cancel()
-	if err != nil {
-		_ = pc.Close()
-		return nil, fmt.Errorf("outer quic: %w", err)
+	if outerQuic == nil {
+		return nil, fmt.Errorf("outer quic: %w", outerErr)
 	}
 
 	nestCtx, nestCancel := context.WithTimeout(ctx, 25*time.Second)
@@ -184,7 +199,7 @@ func DialNest(ctx context.Context, cfg NestConfig) (*Tunnel, error) {
 	outerTr, outerConn, err := masque.ConnectTunnel(nestCtx, outerQuic, nestConnect)
 	if err != nil {
 		_ = outerQuic.CloseWithError(0, "outer failed")
-		_ = pc.Close()
+		_ = outerPc.Close()
 		return nil, fmt.Errorf("outer connect-ip: %w", err)
 	}
 
@@ -193,7 +208,7 @@ func DialNest(ctx context.Context, cfg NestConfig) (*Tunnel, error) {
 		_ = outerConn.Close()
 		_ = outerTr.Close()
 		_ = outerQuic.CloseWithError(0, "bad address")
-		_ = pc.Close()
+		_ = outerPc.Close()
 		return nil, fmt.Errorf("outer address: %w", err)
 	}
 	innerLocal, err := netip.ParseAddr(firstNonEmpty(cfg.InnerAddressV4, "172.16.0.2"))
@@ -217,7 +232,7 @@ func DialNest(ctx context.Context, cfg NestConfig) (*Tunnel, error) {
 		_ = outerConn.Close()
 		_ = outerTr.Close()
 		_ = outerQuic.CloseWithError(0, "inner failed")
-		_ = pc.Close()
+		_ = outerPc.Close()
 		if innerErr == nil {
 			innerErr = errors.New("inner layer failed after retries")
 		}
@@ -229,7 +244,7 @@ func DialNest(ctx context.Context, cfg NestConfig) (*Tunnel, error) {
 		Inner:   innerConn,
 		localV4: innerLocal,
 		closers: append(innerClosers,
-			outerTr, quicCloser{outerQuic}, outerConn, pc),
+			outerTr, quicCloser{outerQuic}, outerConn, outerPc),
 	}
 	readerCtx, readerCancel := context.WithCancel(context.Background())
 	t.innerStop = readerCancel
@@ -512,6 +527,12 @@ func MasqueNestExitCountry() string {
 // Dialing takes seconds, so this returns at once: the caller polls
 // MasqueNestUp / MasqueNestError instead of blocking the service thread.
 func StartMasqueNest(cfg NestConfig, tunFd int) error {
+	// The nest path never calls Start(), so without this the bridge's own logf
+	// (and the log-file mirror) is never set up: every outer/inner handshake
+	// error disappears instead of landing in core.log, leaving the UI with only
+	// a generic "外层或内层握手失败". capture() is idempotent and also used by
+	// the core path, so the two transports share one subscriber.
+	capture()
 	nestMu.Lock()
 	if nestState == nestDialing || nestState == nestUp {
 		nestMu.Unlock()
