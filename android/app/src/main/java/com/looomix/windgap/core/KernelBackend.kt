@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.looomix.windgap.KernelVpnService
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -155,19 +156,39 @@ class KernelBackend(context: Context) : TunnelBackend {
         val port = coreProxyPort()
         val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
         lastExitError = null
-        // Source order matters. The first two hit Cloudflare's resolver by IP
-        // literal, so they need no core DNS lookup at all: on a carrier that
-        // blocks 1.1.1.1 the hostname sources below time out while the literal
-        // sources still answer. The plain-HTTP ipify source avoids an extra TLS
-        // handshake against a warming outbound.
-        probeTrace(proxy, "https://1.1.1.1/cdn-cgi/trace")
-            ?: probeTrace(proxy, "https://www.cloudflare.com/cdn-cgi/trace")
+        // Source order mirrors the desktop client and the reference app:
+        // speed.cloudflare.com/meta answers the exit IP and country in one JSON
+        // body and is the most reliable Cloudflare echo. The two non-Cloudflare
+        // echoes come before Cloudflare's own trace on purpose — an exit that
+        // can reach ip-api/ipify but cannot reach cloudflare.com still answers
+        // here, instead of spending the whole probe budget on a blocked trace.
+        // The Cloudflare trace stays as the last-resort fallback.
+        probeMeta(proxy, META_URL, META_REFERER)
+            ?: probeIpApi(proxy, "http://ip-api.com/json?fields=query,countryCode")
             ?: probeIpify(proxy, "https://api.ipify.org")
-            ?: probeIpify(proxy, "http://api.ipify.org")
+            ?: probeTrace(proxy, "https://www.cloudflare.com/cdn-cgi/trace")
     }.getOrNull()
 
     /** Reason the last exit probe could not produce an address, if any. */
     fun lastExitError(): String? = lastExitError
+
+    /** Cloudflare speed endpoint: one JSON body carries clientIp and country. */
+    private fun probeMeta(proxy: Proxy, url: String, referer: String): ExitInfo? {
+        val body = fetchBody(proxy, url, referer) ?: return null
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val ip = json.optString("clientIp").takeIf { isIpLiteral(it) } ?: return null
+        val loc = json.optString("country").takeIf { it.isNotBlank() }
+        return ExitInfo(ip, loc)
+    }
+
+    /** Non-Cloudflare plain-HTTP echo: JSON with `query` and `countryCode`. */
+    private fun probeIpApi(proxy: Proxy, url: String): ExitInfo? {
+        val body = fetchBody(proxy, url, null) ?: return null
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val ip = json.optString("query").takeIf { isIpLiteral(it) } ?: return null
+        val loc = json.optString("countryCode").takeIf { it.isNotBlank() }
+        return ExitInfo(ip, loc)
+    }
 
     /** Cloudflare trace: carries both the exit IP and its country/colo code. */
     private fun probeTrace(proxy: Proxy, url: String): ExitInfo? {
@@ -196,10 +217,11 @@ class KernelBackend(context: Context) : TunnelBackend {
      * reason on [lastExitError] instead of dropping it silently, so the next
      * connect log distinguishes a blocked resolver from a stalled outbound.
      */
-    private fun fetchBody(proxy: Proxy, url: String): String? {
+    private fun fetchBody(proxy: Proxy, url: String, referer: String? = null): String? {
         val conn = (URL(url).openConnection(proxy) as HttpURLConnection).apply {
             connectTimeout = 5_000
             readTimeout = 5_000
+            if (referer != null) setRequestProperty("Referer", referer)
         }
         return try {
             if (conn.responseCode !in 200..299) {
@@ -264,4 +286,9 @@ class KernelBackend(context: Context) : TunnelBackend {
             conn.disconnect()
         }
     }.getOrNull()
+
+    private companion object {
+        const val META_URL = "https://speed.cloudflare.com/meta"
+        const val META_REFERER = "https://speed.cloudflare.com"
+    }
 }

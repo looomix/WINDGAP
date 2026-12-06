@@ -12,8 +12,8 @@ android {
         applicationId = "com.looomix.windgap"
         minSdk = 24
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.6.4"
+        versionCode = 28
+        versionName = "1.6.5"
     }
 
     // One APK per ABI plus a universal fallback: a phone downloads 12 MB instead
