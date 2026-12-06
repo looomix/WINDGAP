@@ -55,8 +55,10 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: gomod-${{ hashFiles('android/bridge/go.sum') }}
-          restore-keys: gomod-
+          # gomod2- prefix invalidates the earlier archive whose tar restore
+          # stalled on read-only wazero testdata entries; first cold run repopulates.
+          key: gomod2-${{ hashFiles('android/bridge/go.sum') }}
+          restore-keys: gomod2-
 
       - name: build the in-app core
         working-directory: android/bridge
