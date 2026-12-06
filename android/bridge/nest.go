@@ -566,7 +566,8 @@ func StartMasqueNest(cfg NestConfig, tunFd int) error {
 
 		// Best-effort egress readout through the inner tunnel. A probe failure
 		// must not doom a tunnel that already proved it forwards traffic.
-		exitCtx, exitCancel := context.WithTimeout(ctx, 10*time.Second)
+		// 14s covers the probe's three 4s attempts plus slack.
+		exitCtx, exitCancel := context.WithTimeout(ctx, 14*time.Second)
 		exitIP, exitLoc, exitErr := tun.ProbeExit(exitCtx)
 		exitCancel()
 		nestExitMu.Lock()
@@ -717,7 +718,26 @@ func (t *Tunnel) EchoThroughNest(ctx context.Context) error {
 // address it sees the query from. The resolver's whoami.cloudflare.net TXT
 // debug record answers remote_ip and country_code, so the second-hop egress
 // shows up without speaking TCP over the raw L3 tunnel.
+//
+// A single UDP datagram can drop on a lossy mobile link, and the probe used to
+// give up on the first miss — leaving the exit blank while the tunnel was up.
+// Retry a couple of times with a fresh query ID and source port, so a dropped
+// reply is simply asked again.
 func (t *Tunnel) ProbeExit(ctx context.Context) (ip, loc string, err error) {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		attemptCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		ip, loc, err = t.probeExitOnce(attemptCtx)
+		cancel()
+		if err == nil {
+			return ip, loc, nil
+		}
+		lastErr = err
+	}
+	return "", "", lastErr
+}
+
+func (t *Tunnel) probeExitOnce(ctx context.Context) (ip, loc string, err error) {
 	q := new(dns.Msg)
 	q.SetQuestion(dns.Fqdn("whoami.cloudflare.net"), dns.TypeTXT)
 	q.Id = uint16(rand.Intn(65535))
@@ -733,12 +753,10 @@ func (t *Tunnel) ProbeExit(ctx context.Context) (ip, loc string, err error) {
 		return "", "", err
 	}
 
-	readCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
 	for {
 		select {
-		case <-readCtx.Done():
-			return "", "", errors.New("whoami DNS timed out")
+		case <-ctx.Done():
+			return "", "", ctx.Err()
 		case buf := <-t.innerCh:
 			_, _, dport, payload, ok := demuxV4UDP(buf)
 			if !ok || dport != sport {

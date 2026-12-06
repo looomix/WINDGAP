@@ -51,7 +51,12 @@ func capture() {
 	}
 	logStarted = true
 	if logPath != "" {
-		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+		// Append, never truncate. The Kotlin side empties the file and writes
+		// its one-line config summary *before* Start, so truncating here would
+		// erase that summary; and O_TRUNC left the handle at a stale offset on
+		// a reconnect in the same process, which made the next run's tail land
+		// past the new EOF. O_APPEND keeps both writes in order.
+		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 			logFile = f
 		}
 	}
